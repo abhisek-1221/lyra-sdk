@@ -7,7 +7,7 @@
   "homepage": "https://uselyra.xyz",
   "repository": {
     "type": "git",
-    "url": "https://github.com/abhisek-1221/lyra-sdk.git"
+    "url": "git+https://github.com/abhisek-1221/lyra-sdk.git"
   },
   "publishConfig": {
     "access": "public",
