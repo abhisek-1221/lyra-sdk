@@ -81,7 +81,7 @@ for page, err := range client.CommentPages(ctx, videoID, lyra.CommentOptions{Sea
 }
 ```
 
-`NextPageToken` is empty after the last page, and when `MaxResults` cut the page short. A failure is yielded once and ends the loop. The `page` that comes with it has no threads, and its `NextPageToken` is the page that failed.
+`NextPageToken` is empty after the last page, and when `MaxResults` cut the page short. A page has threads, unless `MaxRequests` ran out on empty pages: the last page then has none, and its `NextPageToken` is where to resume. A failure is yielded once and ends the loop. The `page` that comes with it has no threads, and its `NextPageToken` is the page that failed.
 
 A search by relevance streams in time order, because ranking needs every match first.
 
@@ -120,7 +120,7 @@ replies, err := client.CommentReplies(ctx, thread.TopLevelComment.ID, "plainText
   A popular comment can be many pages. Check `TotalReplyCount` before calling `CommentReplies` or `WithAllReplies`.
 </Callout>
 
-`CommentsWithReplies` lists threads, then fills any thread whose loaded replies are short of `TotalReplyCount`. Those reply fetches run with at most five in flight. If a comment was deleted in the meantime, its thread keeps the replies it came with. Any other error stops the reply loading, and the threads are returned as loaded so far with the error.
+`CommentsWithReplies` lists threads, then fills any thread whose loaded replies are short of `TotalReplyCount`. The replies of each thread page are loaded before the next page is requested, with at most five fetches in flight. A search by relevance loads them only for the threads it returns, after ranking. If a comment was deleted in the meantime, its thread keeps the replies it came with. Any other error stops the reply loading, and the threads are returned as loaded so far with the error.
 
 ```go
 threads, err := client.CommentsWithReplies(ctx, videoID, lyra.CommentOptions{MaxResults: 10})
@@ -154,7 +154,7 @@ result, err := client.CommentQuery(videoID).
 
 `TotalResults` is `len(result.Threads)`, the threads returned after the limit, not the number of comments on the video.
 
-`Complete` is true when the listing reached its last page with nothing left out. Otherwise `NextPageToken` continues it. The token is empty when resuming would skip something: a ranked search or a page that was cut to the limit, or replies that were not loaded.
+`Complete` is true when the listing reached its last page with nothing left out. Otherwise `NextPageToken` continues it. The token is empty when resuming would skip something: a ranked search or a page that was cut to the limit, or replies that were not loaded. If YouTube repeats a page token, the listing ends there with `Complete` false and no token.
 
 ```go
 result, err := client.CommentQuery(videoID).MaxRequests(5).Execute(ctx)

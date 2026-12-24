@@ -231,10 +231,7 @@ router.get('/comments/:videoId/top', async (req: Request, res: Response) => {
   const { videoId } = commentVideoIdParam.parse(req.params)
   const { limit } = topCommentsQuery.parse(req.query)
 
-  // The same request as `client.topComments`, which takes no signal.
-  await respond(res, (signal) =>
-    client.comments(videoId, { order: 'relevance', maxResults: limit, signal })
-  )
+  await respond(res, (signal) => client.topComments(videoId, limit, { signal }))
 })
 
 router.get('/comment-replies/:id', async (req: Request, res: Response) => {

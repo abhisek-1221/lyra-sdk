@@ -150,9 +150,9 @@ When `maxRequests` runs out, the remaining threads keep the replies they came wi
 
 ---
 
-## `client.topComments(videoUrlOrId, limit?)`
+## `client.topComments(videoUrlOrId, limit?, options?)`
 
-Fetch top comments in YouTube's relevance order. `limit` defaults to 20 and is capped at 100.
+Fetch top comments in YouTube's relevance order. `limit` defaults to 20 and is capped at 100. `options` takes `signal` and `maxRequests`.
 
 ```ts
 const top5 = await client.topComments('dQw4w9WgXcQ', 5)
@@ -282,8 +282,8 @@ console.log(`Stats: ${result.stats.uniqueAuthors} unique authors`)
 | `threads`       | `CommentThread[]` | Result threads                 |
 | `totalResults`  | `number`          | Number of threads returned     |
 | `stats`         | `CommentStats`    | Aggregate statistics           |
-| `complete`      | `boolean`         | Whether everything the query asked for was returned. `false` when the limit or the budget ended it early |
-| `nextPageToken` | `string`          | Pass it to `.pageToken()` to load more. Missing at the end of the listing, and when resuming would skip something |
+| `complete`      | `boolean`         | Whether everything the query asked for was returned. `false` when the limit or the budget ended it early, or when YouTube repeated a page token, which ends the listing before its real end |
+| `nextPageToken` | `string`          | Pass it to `.pageToken()` to load more. Missing at the end of the listing, after a repeated page token, and when resuming would skip something |
 
 Resuming would skip something when a ranked search or a page was cut to the limit, or when the budget didn't cover all replies.
 
@@ -303,8 +303,6 @@ const threads = await client.searchComments('dQw4w9WgXcQ', 'great song', {
 ```
 
 To bound the time of a whole call, pass `AbortSignal.timeout(15_000)`. Apart from that, each request times out after 10 seconds and is retried. Change this limit for the whole client with `yt(apiKey, { timeoutMs: 5_000 })`. `0` disables it.
-
-`topComments()` takes no signal. Use `client.comments(id, { order: 'relevance', maxResults: 20, signal })` instead.
 
 ---
 
@@ -389,7 +387,7 @@ try {
 
 Every error has the response's real status as `statusCode` and, when YouTube gave one, its machine-readable `reason`. Messages contain no HTML.
 
-Timeouts, network failures, rate limits and 5xx responses are retried twice by default. Change this with `yt(apiKey, { maxRetries: 4 })`. An exhausted daily quota fails at once.
+Timeouts, network failures, rate limits and 5xx responses are retried twice by default. Change this with `yt(apiKey, { maxRetries: 4 })`. An exhausted daily quota fails at once, whatever the status.
 
 ---
 

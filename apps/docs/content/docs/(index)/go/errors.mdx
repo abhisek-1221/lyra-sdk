@@ -60,7 +60,7 @@ if errors.As(err, &apiErr) {
 
 ## Retries
 
-The client retries a `429`, a `5xx`, a rate limit reported as a `403`, a timed out attempt, a transport error, and a failed body read. The default is two extra attempts. Auth, exhausted quota, forbidden, and not-found responses return immediately.
+The client retries a `429`, a `5xx`, a rate limit reported as a `403`, a timed out attempt, a transport error, and a failed body read. The default is two extra attempts. Auth, exhausted quota, forbidden, and not-found responses return immediately. `quotaExceeded` and `dailyLimitExceeded` are never retried, whatever the status.
 
 The wait before each extra attempt is random, up to 300ms and then up to 600ms, doubling up to 10 seconds. A `Retry-After` header replaces it, capped at 30 seconds. The wait stops when the context is canceled.
 

@@ -17,7 +17,7 @@ icon: List
     ### New Features
 
     * Added `commentPages()` to stream comment threads page by page
-    * Added the `signal`, `pageToken` and `maxRequests` options to cancel, resume and cap comment calls, with matching `commentQuery()` methods
+    * Added the `signal`, `pageToken` and `maxRequests` options to cancel, resume and cap comment calls, with matching `commentQuery()` methods. `topComments()` takes `signal` and `maxRequests` as its third argument
     * A comment listing that fails partway now keeps what it fetched on the error's `partial`
     * Added `complete` and `nextPageToken` to the `commentQuery()` result
     * Added the `timeoutMs` client option. Requests now time out after 10 seconds and are retried, instead of hanging
@@ -38,6 +38,8 @@ icon: List
     * Added `CommentPages` to stream comment threads page by page
     * Added `PageToken` and `MaxRequests` to `CommentOptions` and `CommentQuery`, and `Complete` and `NextPageToken` to `CommentQueryResult`
     * Comment listings now return the threads fetched so far together with the error
+    * `CommentsWithReplies` and `WithAllReplies()` now load the replies of each thread page before requesting the next page
+    * An exhausted daily quota is never retried, whatever the status
     * Added `WithRequestTimeout`. Each attempt now times out after 10 seconds by default and is retried
     * Fixed searches ordered by relevance, with the same approximation by likes. Unlike in TypeScript, a search with `MaxResults: 0` still has no cap
     * Fixed the same empty page, duplicate thread and deleted comment problems, and removed HTML from error messages
