@@ -217,7 +217,8 @@ export interface CommentQueryResult {
   stats: CommentStats;
   /**
    * Whether everything the query asked for was returned. False when `limit` or
-   * `maxRequests` ended it early, be it while listing threads or loading replies.
+   * `maxRequests` ended it early, be it while listing threads or loading replies, or
+   * when YouTube repeated a page token, so that the real end was never reached.
    */
   complete: boolean;
   /**
@@ -279,6 +280,9 @@ export interface CommentOptions {
 
 /** Options for loading the replies to one comment. */
 export type CommentReplyOptions = Pick<CommentOptions, "textFormat" | "signal" | "maxRequests">;
+
+/** Options for listing the top comments of a video. */
+export type TopCommentsOptions = Pick<CommentOptions, "signal" | "maxRequests">;
 
 // ---------------------------------------------------------------------------
 // URL parsing

@@ -45,6 +45,7 @@ import type {
   Playlist,
   PlaylistInfo,
   RecentVideo,
+  TopCommentsOptions,
   Video,
   VideoCategory,
   YTOptions,
@@ -246,9 +247,16 @@ export class YTClient {
     return getCommentsWithReplies(this.http, videoUrlOrId, opts);
   }
 
-  /** Fetch top comments sorted by relevance. */
-  async topComments(videoUrlOrId: string, limit?: number): Promise<CommentThread[]> {
-    return getTopComments(this.http, videoUrlOrId, limit);
+  /**
+   * Fetch top comments sorted by relevance: 20 threads unless `limit` is set, 100 at
+   * most. `options` can cancel the call or cap its requests.
+   */
+  async topComments(
+    videoUrlOrId: string,
+    limit?: number,
+    options?: TopCommentsOptions
+  ): Promise<CommentThread[]> {
+    return getTopComments(this.http, videoUrlOrId, limit, options);
   }
 
   /**

@@ -9,6 +9,7 @@ import type {
   CommentTextFormat,
   CommentThread,
   PartialComments,
+  TopCommentsOptions,
 } from "../types.js";
 import { extractVideoId } from "../utils/index.js";
 
@@ -150,7 +151,7 @@ interface PagerOptions {
 class Pager<T extends { id: string }> {
   /** Whether at least one page was fetched. */
   started = false;
-  /** Whether the last page was reached and nothing was cut off. */
+  /** Whether the last page was reached, not just a repeated token, and nothing was cut off. */
   complete = false;
   /** Where to carry on without skipping an item; unset when there is no such page. */
   nextPageToken: string | undefined;
@@ -170,8 +171,9 @@ class Pager<T extends { id: string }> {
     const seenIds = new Set<string>();
     const seenTokens = new Set([this.nextPageToken]);
     let count = 0;
+    let ended = false;
 
-    while (count < limit && budget.requestsLeft > 0 && !this.complete) {
+    while (count < limit && budget.requestsLeft > 0 && !ended) {
       const remaining = limit - count;
       const query: Record<string, string> = {
         ...this.params,
@@ -183,7 +185,7 @@ class Pager<T extends { id: string }> {
       const data = await http.get<{ items?: T[]; nextPageToken?: string }>(
         this.path,
         query,
-        ...(signal ? [signal] : [])
+        signal
       );
       this.started = true;
       const fresh = (data.items ?? []).filter((item) => {
@@ -194,11 +196,13 @@ class Pager<T extends { id: string }> {
       const items = fullPages ? fresh : fresh.slice(0, remaining);
       count += items.length;
 
-      const next = seenTokens.has(data.nextPageToken) ? undefined : data.nextPageToken || undefined;
+      const next = data.nextPageToken || undefined;
+      const repeated = next !== undefined && seenTokens.has(next);
       seenTokens.add(next);
+      ended = !next || repeated;
       // The next page starts after the items that were cut off, so its token would skip them.
       const cut = items.length < fresh.length;
-      this.nextPageToken = cut ? undefined : next;
+      this.nextPageToken = cut || repeated ? undefined : next;
       this.complete = !cut && !next;
 
       if (items.length > 0) {
@@ -206,6 +210,23 @@ class Pager<T extends { id: string }> {
       }
     }
   }
+}
+
+/** The parameter that names the video or channel whose threads to list. */
+type ThreadTarget = { videoId: string } | { allThreadsRelatedToChannelId: string };
+
+function threadPager(
+  call: Call,
+  target: ThreadTarget,
+  opts: CommentOptions,
+  fullPages = false
+): Pager<YTCommentThreadResource> {
+  const params = { ...buildThreadParams(opts), ...target };
+  return new Pager(call, "commentThreads", params, {
+    limit: resolveLimit(opts),
+    fullPages,
+    pageToken: opts.pageToken,
+  });
 }
 
 /** Adds what a failed call had fetched to its error. An abort reason belongs to the caller. */
@@ -220,25 +241,19 @@ export interface CommentListing extends PartialComments {
 }
 
 /**
- * Lists the threads of `target`, the parameter that names a video or a channel,
- * and loads the replies YouTube left out when `withReplies` is set.
+ * Lists the threads of a video or a channel, and loads the replies YouTube left out
+ * when `withReplies` is set.
  */
 export async function listThreads(
   http: HttpClient,
-  target: { videoId: string } | { allThreadsRelatedToChannelId: string },
+  target: ThreadTarget,
   opts: CommentOptions,
   withReplies = false
 ): Promise<CommentListing> {
   const textFormat = opts.textFormat ?? "plainText";
-  const limit = resolveLimit(opts);
   const ranked = isRankedSearch(opts);
-  const params = { ...buildThreadParams(opts), ...target };
   const call = startCall(http, opts);
-  const pager = new Pager<YTCommentThreadResource>(call, "commentThreads", params, {
-    limit,
-    fullPages: ranked,
-    pageToken: opts.pageToken,
-  });
+  const pager = threadPager(call, target, opts, ranked);
 
   const threads: CommentThread[] = [];
   let cut = false;
@@ -266,7 +281,7 @@ export async function listThreads(
     }
     if (ranked) {
       threads.sort(byLikes);
-      cut = threads.splice(limit).length > 0;
+      cut = threads.splice(resolveLimit(opts)).length > 0;
       if (withReplies) await loadReplies(0);
     }
   } catch (err) {
@@ -373,16 +388,7 @@ export async function* getCommentPages(
   opts: CommentOptions = {}
 ): AsyncGenerator<CommentPage, void, undefined> {
   const textFormat = opts.textFormat ?? "plainText";
-  const params = { ...buildThreadParams(opts), videoId: resolveVideoId(videoUrlOrId) };
-  const pager = new Pager<YTCommentThreadResource>(
-    startCall(http, opts),
-    "commentThreads",
-    params,
-    {
-      limit: resolveLimit(opts),
-      pageToken: opts.pageToken,
-    }
-  );
+  const pager = threadPager(startCall(http, opts), { videoId: resolveVideoId(videoUrlOrId) }, opts);
 
   let resumeFrom = pager.nextPageToken;
   try {
@@ -433,9 +439,12 @@ export async function getCommentsWithReplies(
 export async function getTopComments(
   http: HttpClient,
   videoUrlOrId: string,
-  limit = 20
+  limit = 20,
+  { signal, maxRequests }: TopCommentsOptions = {}
 ): Promise<CommentThread[]> {
   const threads = await getVideoComments(http, videoUrlOrId, {
+    signal,
+    maxRequests,
     order: "relevance",
     maxResults: Math.min(limit, PAGE_SIZE),
   });

@@ -164,6 +164,7 @@ describe("signal", () => {
     comments: (signal: AbortSignal) => client(3).comments(VIDEO, { signal }),
     searchComments: (signal: AbortSignal) => client(3).searchComments(VIDEO, "love", { signal }),
     channelComments: (signal: AbortSignal) => client(3).channelComments(CHANNEL, { signal }),
+    topComments: (signal: AbortSignal) => client(3).topComments(VIDEO, 5, { signal }),
     commentPages: (signal: AbortSignal) => collect(client(3).commentPages(VIDEO, { signal })),
     commentsWithReplies: (signal: AbortSignal) => client(3).commentsWithReplies(VIDEO, { signal }),
     commentQuery: (signal: AbortSignal) =>
@@ -183,6 +184,33 @@ describe("signal", () => {
 
     await expect(call(controller.signal)).rejects.toBe(reason);
     expect(requests).toEqual(["first", "P2"]);
+  });
+
+  it("cancels at once when it aborts just before a retry wait", async () => {
+    vi.useFakeTimers();
+    // The gap between an attempt and its wait is a few microtasks long: try each one.
+    for (let ticks = 0; ticks < 30; ticks++) {
+      const controller = new AbortController();
+      const { requests } = serve({
+        first: () => {
+          void (async () => {
+            for (let i = 0; i < ticks; i++) await null;
+            controller.abort("stop");
+          })();
+          return new Response("", { status: 503, headers: { "retry-after": "20" } });
+        },
+      });
+      let outcome: unknown;
+      calls.comments(controller.signal).catch((err: unknown) => {
+        outcome = err;
+      });
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(outcome, `aborted after ${ticks} ticks`).toBe("stop");
+      expect(requests).toEqual(["first"]);
+      expect(vi.getTimerCount()).toBe(0);
+    }
   });
 
   it.each(Object.entries(calls))("sends nothing for %s once aborted", async (_name, call) => {
@@ -248,6 +276,15 @@ describe("maxRequests", () => {
 
     expect(pages.map((p) => ids(p.threads))).toEqual([["t1"], []]);
     expect(pages[1]!.nextPageToken).toBe("P3");
+  });
+
+  it("applies to topComments", async () => {
+    const { requests } = serve(THREE_PAGES);
+
+    const threads = await client().topComments(VIDEO, 5, { maxRequests: 2 });
+
+    expect(ids(threads)).toEqual(["t1", "t2"]);
+    expect(requests).toEqual(["first", "P2"]);
   });
 
   it("applies to commentReplies", async () => {
@@ -572,6 +609,30 @@ describe("the query result", () => {
       "c-t1": () => failure(404, "commentNotFound"),
     });
     expect((await query().withAllReplies().execute()).complete).toBe(true);
+  });
+
+  it("is neither complete nor resumable when a repeated token ended the listing", async () => {
+    serve({ ...THREE_PAGES, P3: { items: [thread("t3")], nextPageToken: "P2" } });
+
+    const result = await query().execute();
+
+    expect(ids(result.threads)).toEqual(["t1", "t2", "t3"]);
+    expect(result.complete).toBe(false);
+    expect(result).not.toHaveProperty("nextPageToken");
+  });
+
+  it("is not complete when a repeated token ended the replies of a thread", async () => {
+    const { requests } = serve({
+      first: { items: [thread("t1", { replyCount: 3, inline: ["r3"] })] },
+      "c-t1": { items: [comment("r1")], nextPageToken: "R2" },
+      "c-t1/R2": { items: [comment("r2")], nextPageToken: "R2" },
+    });
+
+    const result = await query().withAllReplies().execute();
+
+    expect(requests).toEqual(["first", "c-t1", "c-t1/R2"]);
+    expect(replyIds(result.threads)).toEqual({ t1: ["r1", "r2", "r3"] });
+    expect(result.complete).toBe(false);
   });
 
   it("is not complete when nothing was requested", async () => {

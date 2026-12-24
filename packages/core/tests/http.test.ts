@@ -81,7 +81,7 @@ describe("HttpClient", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  // The public client has no call that takes a signal yet, so cancellation is tested here.
+  // How each comment call passes its signal on is covered in comment-reliability.test.ts.
   describe("cancellation", () => {
     const http = new HttpClient({ apiKey: "test-key", baseUrl: "https://example.test" });
 

@@ -110,6 +110,7 @@ export type {
   SortOrder,
   Thumbnail,
   Thumbnails,
+  TopCommentsOptions,
   Video,
   VideoCategory,
   VideoTitle,

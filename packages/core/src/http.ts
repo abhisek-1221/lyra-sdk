@@ -154,6 +154,11 @@ export class HttpClient {
 
   private sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
     return new Promise((resolve, reject) => {
+      // It may have aborted since the attempt ended, and won't fire the event again.
+      if (signal?.aborted) {
+        reject(signal.reason);
+        return;
+      }
       const onAbort = () => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
