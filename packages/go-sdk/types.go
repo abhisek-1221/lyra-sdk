@@ -147,11 +147,12 @@ type CommentQueryResult struct {
 	TotalResults int
 	Stats        CommentStats
 	// Complete is true when the listing reached its last page and nothing was
-	// left out. A limit, a budget or a failure that ended it early makes it false.
+	// left out. A limit, a budget or a failure that ended it early makes it false,
+	// and so does a page token that YouTube repeated.
 	Complete bool
 	// NextPageToken continues the listing after Threads. It is empty when there
-	// is nothing more, or when resuming would skip threads or replies that this
-	// result left out.
+	// is nothing more, after a repeated page token, or when resuming would skip
+	// threads or replies that this result left out.
 	NextPageToken string
 }
 
@@ -179,6 +180,8 @@ type CommentOptions struct {
 
 // CommentPage is one page of comment threads from Client.CommentPages.
 type CommentPage struct {
+	// Threads is empty only when MaxRequests ran out on empty pages, or in the page
+	// that comes with an error.
 	Threads []CommentThread
 	// NextPageToken resumes the listing after this page. It is empty when there
 	// are no more pages, or when MaxResults cut this page short.

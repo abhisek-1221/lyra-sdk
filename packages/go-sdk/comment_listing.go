@@ -15,10 +15,14 @@ import (
 
 // pageCursor follows page tokens and remembers the item ids already returned.
 type pageCursor struct {
-	next   string
-	done   bool
-	tokens map[string]bool
-	ids    map[string]bool
+	next string
+	// done means there is nothing more to request.
+	done bool
+	// repeated means a token seen before ended the listing, so its real end was
+	// not reached.
+	repeated bool
+	tokens   map[string]bool
+	ids      map[string]bool
 }
 
 // newPageCursor starts at token. An empty token means the first page.
@@ -35,7 +39,7 @@ func newPageCursor(token string) pageCursor {
 // forever, so it ends the listing like a missing one.
 func (p *pageCursor) advance(token string) {
 	if p.tokens[token] {
-		p.next, p.done = "", true
+		p.next, p.done, p.repeated = "", true, token != ""
 		return
 	}
 	p.tokens[token] = true
@@ -90,6 +94,11 @@ type threadListing struct {
 	repliesMissing atomic.Bool
 }
 
+// isRankedSearch reports whether opts ask for a search by relevance.
+func isRankedSearch(opts CommentOptions) bool {
+	return opts.SearchTerms != "" && opts.Order == OrderRelevance
+}
+
 func (c *Client) listThreads(targetParam, targetID string, opts CommentOptions) *threadListing {
 	format := normalizeTextFormat(opts.TextFormat)
 	l := &threadListing{
@@ -98,7 +107,7 @@ func (c *Client) listThreads(targetParam, targetID string, opts CommentOptions) 
 		client:     c,
 		format:     format,
 		max:        opts.MaxResults,
-		ranked:     opts.SearchTerms != "" && opts.Order == OrderRelevance,
+		ranked:     isRankedSearch(opts),
 		params: map[string]string{
 			"part":       "snippet,replies",
 			"textFormat": string(format),
@@ -133,7 +142,7 @@ func (l *threadListing) resumeToken() string {
 
 // complete reports whether the listing reached its end with nothing left out.
 func (l *threadListing) complete() bool {
-	return l.done && !l.cut && !l.repliesMissing.Load()
+	return l.done && !l.repeated && !l.cut && !l.repliesMissing.Load()
 }
 
 // fetch returns the next page that has new threads, skipping any that do not.
@@ -172,29 +181,51 @@ func (l *threadListing) fetch(ctx context.Context) ([]CommentThread, error) {
 	return nil, nil
 }
 
-// collect fetches the rest of the listing. On a failure it returns the threads
-// fetched before it along with the error.
-func (l *threadListing) collect(ctx context.Context) ([]CommentThread, error) {
+// collect fetches the rest of the listing, and the replies the thread pages
+// omitted if withReplies is set. On a failure it returns the threads as loaded
+// before it along with the error.
+func (l *threadListing) collect(ctx context.Context, withReplies bool) ([]CommentThread, error) {
 	threads := []CommentThread{}
 	var err error
-	for {
+	for err == nil {
 		var page []CommentThread
 		page, err = l.fetch(ctx)
 		if len(page) == 0 {
 			break
 		}
+		from := len(threads)
 		threads = append(threads, page...)
-	}
-	if l.ranked {
-		slices.SortStableFunc(threads, func(a, b CommentThread) int {
-			return cmp.Compare(b.TopLevelComment.LikeCount, a.TopLevelComment.LikeCount)
-		})
-		if l.max > 0 && len(threads) > l.max {
-			threads = threads[:l.max]
-			l.cut = true
+		// Page by page, so that the next page's token leaves no replies behind. A
+		// ranked search has to wait, or it would pay for the replies of threads it
+		// then cuts.
+		if withReplies && !l.ranked {
+			err = l.loadReplies(ctx, threads[from:])
 		}
 	}
+	if !l.ranked {
+		return threads, err
+	}
+
+	slices.SortStableFunc(threads, func(a, b CommentThread) int {
+		return cmp.Compare(b.TopLevelComment.LikeCount, a.TopLevelComment.LikeCount)
+	})
+	if l.max > 0 && len(threads) > l.max {
+		threads = threads[:l.max]
+		l.cut = true
+	}
+	if withReplies {
+		if err != nil {
+			l.repliesMissing.Store(slices.ContainsFunc(threads, lacksReplies))
+			return threads, err
+		}
+		err = l.loadReplies(ctx, threads)
+	}
 	return threads, err
+}
+
+// lacksReplies reports whether YouTube sent only some of the thread's replies.
+func lacksReplies(thread CommentThread) bool {
+	return len(thread.Replies) < thread.TotalReplyCount
 }
 
 // loadReplies fills in place the replies that the thread pages omitted. A failure
@@ -204,7 +235,7 @@ func (l *threadListing) loadReplies(ctx context.Context, threads []CommentThread
 	group.SetLimit(replyFetchConcurrency)
 	for i := range threads {
 		thread := &threads[i]
-		if len(thread.Replies) >= thread.TotalReplyCount {
+		if !lacksReplies(*thread) {
 			continue
 		}
 		group.Go(func() error {
@@ -224,8 +255,9 @@ func (l *threadListing) loadReplies(ctx context.Context, threads []CommentThread
 	return group.Wait()
 }
 
-// listReplies fetches the replies to a comment. complete is false when a failure
-// or the budget ended it early, and comments then holds the replies so far.
+// listReplies fetches the replies to a comment. complete is false when a failure,
+// the budget or a repeated page token ended it early, and comments then holds the
+// replies so far.
 func (c *Client) listReplies(ctx context.Context, parentID string, format TextFormat, budget *requestBudget) (comments []Comment, complete bool, err error) {
 	comments = []Comment{}
 	cursor := newPageCursor("")
@@ -253,7 +285,7 @@ func (c *Client) listReplies(ctx context.Context, parentID string, format TextFo
 			}
 		}
 	}
-	return comments, true, nil
+	return comments, !cursor.repeated, nil
 }
 
 // mergeReplies returns fetched followed by the inline replies it does not contain.

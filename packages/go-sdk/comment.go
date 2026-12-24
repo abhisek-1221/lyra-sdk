@@ -35,7 +35,7 @@ const (
 // Comments lists comment threads for a video. Pages stay sequential. When a page
 // fails, the threads fetched before it are returned with the error.
 func (c *Client) Comments(ctx context.Context, videoURLOrID string, opts CommentOptions) ([]CommentThread, error) {
-	return c.listThreads("videoId", resolveVideoID(videoURLOrID), opts).collect(ctx)
+	return c.listThreads("videoId", resolveVideoID(videoURLOrID), opts).collect(ctx, false)
 }
 
 // CommentPages streams the comment threads of a video one page at a time, so the
@@ -43,21 +43,32 @@ func (c *Client) Comments(ctx context.Context, videoURLOrID string, opts Comment
 // no further requests, and ranging again starts over.
 //
 // A failure is yielded once, as the last pair. Its page has no threads, and its
-// NextPageToken is the page that failed.
+// NextPageToken is the page that failed. When MaxRequests runs out on empty pages,
+// the last page has no threads either, and its NextPageToken is where to resume.
 //
 // YouTube cannot search by relevance, and ranking needs every match, so with
 // SearchTerms and OrderRelevance the pages arrive in time order.
 func (c *Client) CommentPages(ctx context.Context, videoURLOrID string, opts CommentOptions) iter.Seq2[CommentPage, error] {
+	// Without a ranking to make, such a search is a plain one in time order.
+	if isRankedSearch(opts) {
+		opts.Order = OrderTime
+	}
 	return func(yield func(CommentPage, error) bool) {
 		l := c.listThreads("videoId", resolveVideoID(videoURLOrID), opts)
-		l.ranked = false
 		for {
+			from := l.resumeToken()
 			threads, err := l.fetch(ctx)
+			page := CommentPage{Threads: threads, NextPageToken: l.resumeToken()}
 			if err != nil {
-				yield(CommentPage{NextPageToken: l.resumeToken()}, err)
+				yield(page, err)
 				return
 			}
-			if len(threads) == 0 || !yield(CommentPage{Threads: threads, NextPageToken: l.resumeToken()}, nil) {
+			// Without threads the listing is over, unless the budget ran out on empty
+			// pages. Resuming from an older token would pay for those again.
+			if len(threads) == 0 && (page.NextPageToken == "" || page.NextPageToken == from) {
+				return
+			}
+			if !yield(page, nil) || len(threads) == 0 {
 				return
 			}
 		}
@@ -71,17 +82,13 @@ func (c *Client) CommentReplies(ctx context.Context, parentID string, textFormat
 	return comments, err
 }
 
-// CommentsWithReplies lists threads and fills replies that the thread page omitted.
+// CommentsWithReplies lists threads and fills replies that the thread page omitted,
+// one thread page after the other. A search by relevance fills them last, only for
+// the threads it returns.
 // A thread whose comment no longer exists keeps the replies it came with. Any other
 // failure stops the reply loading and is returned with the threads as loaded so far.
 func (c *Client) CommentsWithReplies(ctx context.Context, videoURLOrID string, opts CommentOptions) ([]CommentThread, error) {
-	l := c.listThreads("videoId", resolveVideoID(videoURLOrID), opts)
-	threads, err := l.collect(ctx)
-	if err != nil {
-		return threads, err
-	}
-	err = l.loadReplies(ctx, threads)
-	return threads, err
+	return c.listThreads("videoId", resolveVideoID(videoURLOrID), opts).collect(ctx, true)
 }
 
 // TopComments returns the most relevant threads. limit defaults to 20 and is capped at 100.
@@ -112,7 +119,7 @@ func (c *Client) SearchComments(ctx context.Context, videoURLOrID, query string,
 // ChannelComments lists comment threads related to a channel. Failures behave as in
 // Comments.
 func (c *Client) ChannelComments(ctx context.Context, channelID string, opts CommentOptions) ([]CommentThread, error) {
-	return c.listThreads("allThreadsRelatedToChannelId", channelID, opts).collect(ctx)
+	return c.listThreads("allThreadsRelatedToChannelId", channelID, opts).collect(ctx, false)
 }
 
 // CommentStats summarizes threads.

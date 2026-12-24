@@ -33,6 +33,7 @@ func WithBaseURL(baseURL string) Option {
 }
 
 // WithMaxRetries sets how many extra attempts follow a 429, 5xx, timeout, or transport error.
+// An exhausted daily quota is never retried.
 func WithMaxRetries(n int) Option {
 	return func(c *config) {
 		if n < 0 {

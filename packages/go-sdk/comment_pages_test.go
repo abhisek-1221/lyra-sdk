@@ -326,6 +326,40 @@ func TestCommentPagesSearchByRelevanceArrivesInTimeOrder(t *testing.T) {
 	}
 }
 
+func TestCommentPagesHandsOverTheTokenWhenTheBudgetEndsOnEmptyPages(t *testing.T) {
+	pages := map[string]page{
+		"":   {next: "p2", ids: []string{"a"}},
+		"p2": {next: "p3"},
+		"p3": {next: "p4"},
+		"p4": {ids: []string{"b"}},
+	}
+	for _, tt := range []struct {
+		name string
+		opts CommentOptions
+		want string
+	}{
+		{"after a page", CommentOptions{MaxRequests: 3}, "a|p2, |p4"},
+		{"from the start", CommentOptions{PageToken: "p2", MaxRequests: 1}, "|p3"},
+		{"not after a page with threads", CommentOptions{MaxRequests: 1}, "a|p2"},
+		{"not without a request", CommentOptions{PageToken: "p2", MaxRequests: -1}, ""},
+		{"not at the limit", CommentOptions{MaxResults: 1, MaxRequests: 3}, "a|p2"},
+		{"not at the end", CommentOptions{MaxRequests: 5}, "a|p2, b|"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for page, err := range testClient(t, servePages(t, pages).URL).CommentPages(context.Background(), "vid", tt.opts) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, threadIDs(page.Threads)+"|"+page.NextPageToken)
+			}
+			if joined := strings.Join(got, ", "); joined != tt.want {
+				t.Errorf("pages = %q, want %q", joined, tt.want)
+			}
+		})
+	}
+}
+
 func TestPageTokenResumesAListing(t *testing.T) {
 	server := servePages(t, threePages())
 	threads, err := testClient(t, server.URL).Comments(context.Background(), "vid", CommentOptions{PageToken: "p2"})
@@ -567,6 +601,17 @@ func TestQueryResultReportsCompleteAndResumeToken(t *testing.T) {
 			writeAPIError(t, w, http.StatusNotFound, "commentNotFound")
 		})
 	}
+	repeated := func(t *testing.T) *fakeComments {
+		return servePages(t, map[string]page{
+			"":   {next: "p2", ids: []string{"a"}},
+			"p2": {next: "p2", ids: []string{"b"}},
+		})
+	}
+	repeatedReplies := func(t *testing.T) *fakeComments {
+		return replyServer(t, 1, func(w http.ResponseWriter, q url.Values) {
+			writeJSON(t, w, map[string]any{"nextPageToken": "p2", "items": []any{commentResource("x", "")}})
+		})
+	}
 	tests := []struct {
 		name         string
 		server       func(*testing.T) *fakeComments
@@ -589,6 +634,8 @@ func TestQueryResultReportsCompleteAndResumeToken(t *testing.T) {
 		{"budget ends during replies", replies, func(q *CommentQuery) *CommentQuery {
 			return q.WithAllReplies().MaxRequests(2)
 		}, nil, "t0 t1", false, ""},
+		{"repeated page token", repeated, func(q *CommentQuery) *CommentQuery { return q }, nil, "a b", false, ""},
+		{"repeated reply page token", repeatedReplies, func(q *CommentQuery) *CommentQuery { return q.WithAllReplies() }, nil, "t0", false, ""},
 		{"deleted comments", goneReplies, func(q *CommentQuery) *CommentQuery { return q.WithAllReplies() }, nil, "t0 t1", true, ""},
 	}
 	for _, tt := range tests {
@@ -626,5 +673,115 @@ func TestUniqueAuthorsSkipsCommentsWithoutAnAuthorID(t *testing.T) {
 	}
 	if result.Stats.UniqueAuthors != 1 || result.Stats.TotalComments != 2 {
 		t.Errorf("stats = %+v, want 1 unique author of 2 comments", result.Stats)
+	}
+}
+
+// threadsMissingReplies serves pages whose threads each miss one reply, which
+// /comments then returns. It fails the requests keyed fail with quotaExceeded and
+// reports the requests in order: the page token of a thread page ("first" without
+// one) or the parent id of a reply page.
+func threadsMissingReplies(t *testing.T, pages map[string]page, fail string) (client *Client, requests func() string) {
+	t.Helper()
+	var mu sync.Mutex
+	var keys []string
+	server := newFakeComments(t, func(w http.ResponseWriter, _ string, q url.Values) {
+		parent := q.Get("parentId")
+		key := parent + q.Get("pageToken")
+		if key == "" {
+			key = "first"
+		}
+		mu.Lock()
+		keys = append(keys, key)
+		mu.Unlock()
+		if key == fail {
+			writeAPIError(t, w, http.StatusForbidden, "quotaExceeded")
+			return
+		}
+		if parent != "" {
+			writeJSON(t, w, map[string]any{"items": []any{commentResource("r-"+parent, parent)}})
+			return
+		}
+		p := pages[q.Get("pageToken")]
+		items := []any{}
+		for i, id := range p.ids {
+			// Later threads of a page have more likes.
+			thread := likedThread(id, i)
+			thread["snippet"].(map[string]any)["totalReplyCount"] = 1
+			items = append(items, thread)
+		}
+		writeJSON(t, w, map[string]any{"nextPageToken": p.next, "items": items})
+	})
+	return testClient(t, server.URL), func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(keys, " ")
+	}
+}
+
+func TestRepliesOfAPageAreLoadedBeforeTheNextPage(t *testing.T) {
+	onePerPage := map[string]page{
+		"":   {next: "p2", ids: []string{"a"}},
+		"p2": {next: "p3", ids: []string{"b"}},
+		"p3": {ids: []string{"c"}},
+	}
+	relevance := func(q *CommentQuery) *CommentQuery { return q.Search("love").Order(OrderRelevance) }
+	tests := []struct {
+		name         string
+		pages        map[string]page
+		fail         string
+		build        func(*CommentQuery) *CommentQuery
+		wantErr      error
+		wantRequests string
+		want         string
+		wantToken    string
+	}{
+		{"budget covers whole pages", onePerPage, "", func(q *CommentQuery) *CommentQuery {
+			return q.MaxRequests(4)
+		}, nil, "first c-a p2 c-b", "a:r-c-a b:r-c-b", "p3"},
+		{"budget ends before the replies of a page", onePerPage, "", func(q *CommentQuery) *CommentQuery {
+			return q.MaxRequests(3)
+		}, nil, "first c-a p2", "a:r-c-a b:", ""},
+		{"listing fails", onePerPage, "p2", func(q *CommentQuery) *CommentQuery {
+			return q
+		}, ErrQuota, "first c-a p2", "a:r-c-a", "p2"},
+		{"replies fail", onePerPage, "c-b", func(q *CommentQuery) *CommentQuery {
+			return q
+		}, ErrQuota, "first c-a p2 c-b", "a:r-c-a b:", ""},
+		{"ranked search loads replies after the cut", map[string]page{
+			"": {next: "p2", ids: []string{"a", "b"}},
+		}, "", func(q *CommentQuery) *CommentQuery {
+			return relevance(q).Limit(1)
+		}, nil, "first c-b", "b:r-c-b", ""},
+		{"ranked search fails before any replies", onePerPage, "p2", relevance, ErrQuota, "first p2", "a:", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client, requests := threadsMissingReplies(t, tt.pages, tt.fail)
+			result, err := tt.build(client.CommentQuery("vid")).WithAllReplies().Execute(context.Background())
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got := requests(); got != tt.wantRequests {
+				t.Errorf("requests = %q, want %q", got, tt.wantRequests)
+			}
+			got := make([]string, len(result.Threads))
+			for i, thread := range result.Threads {
+				got[i] = thread.ID + ":" + replyIDs(thread)
+			}
+			if joined := strings.Join(got, " "); joined != tt.want {
+				t.Errorf("threads = %q, want %q", joined, tt.want)
+			}
+			if result.Complete || result.NextPageToken != tt.wantToken {
+				t.Errorf("Complete = %v, NextPageToken = %q, want false, %q", result.Complete, result.NextPageToken, tt.wantToken)
+			}
+		})
+	}
+
+	client, requests := threadsMissingReplies(t, onePerPage, "")
+	if _, err := client.CommentsWithReplies(context.Background(), "vid", CommentOptions{MaxRequests: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if got := requests(); got != "first c-a p2 c-b" {
+		t.Errorf("CommentsWithReplies requests = %q, want %q", got, "first c-a p2 c-b")
 	}
 }

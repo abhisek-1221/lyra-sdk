@@ -78,10 +78,7 @@ func (q *CommentQuery) Execute(ctx context.Context) (CommentQueryResult, error) 
 		PageToken:   q.pageToken,
 		MaxRequests: q.maxRequests,
 	})
-	threads, err := l.collect(ctx)
-	if err == nil && q.allReplies {
-		err = l.loadReplies(ctx, threads)
-	}
+	threads, err := l.collect(ctx, q.allReplies)
 	return CommentQueryResult{
 		VideoID:       q.videoID,
 		Threads:       threads,

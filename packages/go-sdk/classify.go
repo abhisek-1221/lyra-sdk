@@ -79,14 +79,9 @@ func isAuthReason(r string) bool {
 	return false
 }
 
-// isQuotaOrRateLimitReason reports whether r means the quota or a rate limit
-// is exhausted.
-func isQuotaOrRateLimitReason(r string) bool {
-	switch r {
-	case "quotaExceeded", "dailyLimitExceeded":
-		return true
-	}
-	return isRateLimitReason(r)
+// isQuotaReason reports whether r means the daily quota is exhausted.
+func isQuotaReason(r string) bool {
+	return r == "quotaExceeded" || r == "dailyLimitExceeded"
 }
 
 func isRateLimitReason(r string) bool {
@@ -103,7 +98,8 @@ var reasonRules = []struct {
 	kind  Kind
 }{
 	{isAuthReason, KindAuth},
-	{isQuotaOrRateLimitReason, KindQuota},
+	{isQuotaReason, KindQuota},
+	{isRateLimitReason, KindQuota},
 	{isNotFoundReason, KindNotFound},
 }
 
@@ -132,8 +128,12 @@ func classify(status int, reasons []string) Kind {
 	}
 }
 
-// retryable reports whether a failed response is worth retrying.
+// retryable reports whether a failed response is worth retrying. An exhausted
+// quota never is, whatever the status: it stays exhausted until its daily reset.
 func retryable(status int, reasons []string) bool {
+	if slices.ContainsFunc(reasons, isQuotaReason) {
+		return false
+	}
 	if slices.ContainsFunc(reasons, isRateLimitReason) {
 		return true
 	}

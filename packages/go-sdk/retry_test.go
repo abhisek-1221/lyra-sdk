@@ -170,3 +170,26 @@ func TestHugeRetryAfterSecondsWaitsForTheCap(t *testing.T) {
 		t.Fatalf("calls = %d, want 2", calls.Load())
 	}
 }
+
+func TestExhaustedQuotaIsNeverRetried(t *testing.T) {
+	for _, reason := range []string{"quotaExceeded", "dailyLimitExceeded"} {
+		for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(status)
+				writeJSON(t, w, googleError(status, "", reason, "quota is used up"))
+			}))
+			t.Cleanup(server.Close)
+
+			_, err := testClient(t, server.URL, WithMaxRetries(2)).Video(context.Background(), "dQw4w9WgXcQ")
+			if !errors.Is(err, ErrQuota) {
+				t.Errorf("%d %s: err = %v, want ErrQuota", status, reason, err)
+			}
+			if got := calls.Load(); got != 1 {
+				t.Errorf("%d %s: requests = %d, want 1", status, reason, got)
+			}
+		}
+	}
+}
