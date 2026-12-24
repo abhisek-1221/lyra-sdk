@@ -126,7 +126,7 @@ replies, err := client.CommentReplies(ctx, thread.TopLevelComment.ID, "plainText
 threads, err := client.CommentsWithReplies(ctx, videoID, lyra.CommentOptions{MaxResults: 10})
 ```
 
-`FlattenComments` returns each top-level comment followed by the replies already loaded on that thread. It does not fetch anything.
+`lyra.FlattenComments(threads)` returns each top-level comment followed by the replies already loaded on that thread. It does not fetch anything.
 
 ## Comment query
 
@@ -170,10 +170,10 @@ On a failure, `Execute` returns the result for the threads loaded so far togethe
 
 ## Stats
 
-`CommentStats` summarizes threads you already have. It does not call the API. `CommentQuery.Execute` fills the same struct for you.
+`SummarizeComments` turns threads you already have into a `CommentStats`. It does not call the API and needs no client. `CommentQuery.Execute` fills the same struct for you.
 
 ```go
-stats := client.CommentStats(videoID, threads)
+stats := lyra.SummarizeComments(videoID, threads)
 ```
 
 | Field | Meaning |

@@ -57,7 +57,7 @@ console.log(playlist.title, playlist.videoCount)
 
 | Feature | TypeScript SDK | Go SDK |
 |---|---|---|
-| Videos and titles | Done | Done (`v0.3.0`) |
+| Videos and titles | Done | Done |
 | Channels and recent uploads | Done | Done |
 | Playlists, ids, and playlist query | Done | Done |
 | Comments, replies, stats, and comment query | Done | Done |
@@ -71,7 +71,7 @@ console.log(playlist.title, playlist.videoCount)
 ## Go
 
 ```bash
-go get github.com/abhisek-1221/lyra-sdk/packages/go-sdk@v0.3.0
+go get github.com/abhisek-1221/lyra-sdk/packages/go-sdk@v0.4.0
 ```
 
 ```go
