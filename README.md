@@ -403,7 +403,7 @@ The repo has two test layers:
 
 ```bash
 # Unit tests
-npm test
+npm test --workspace lyra-sdk
 
 # End-to-end tests (requires YOUTUBE_API_KEY)
 export YOUTUBE_API_KEY=AIza...
