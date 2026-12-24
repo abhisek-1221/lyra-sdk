@@ -30,6 +30,7 @@ export function yt(apiKey: string, options?: YTOptions): YTClient {
 export { YTClient } from "./client.js";
 export {
   AuthError,
+  ForbiddenError,
   InvalidURLError,
   NotFoundError,
   QuotaError,

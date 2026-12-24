@@ -60,6 +60,7 @@ export class YTClient {
     const httpConfig: HttpClientConfig = { apiKey };
     if (options.baseUrl !== undefined) httpConfig.baseUrl = options.baseUrl;
     if (options.maxRetries !== undefined) httpConfig.maxRetries = options.maxRetries;
+    if (options.timeoutMs !== undefined) httpConfig.timeoutMs = options.timeoutMs;
     this.http = new HttpClient(httpConfig);
   }
 

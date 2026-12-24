@@ -247,6 +247,11 @@ export interface ParsedURL {
 export interface YTOptions {
   /** Base URL override — useful for testing with a mock server. */
   baseUrl?: string | undefined;
-  /** Max retries on transient / 5xx errors. Default: 2. */
+  /** Max retries on timeouts, network failures, rate limits and 5xx errors. Default: 2. */
   maxRetries?: number | undefined;
+  /**
+   * Time limit in milliseconds for each attempt, including reading the body.
+   * Timed-out attempts are retried. Default: 10 000. Pass 0 to disable.
+   */
+  timeoutMs?: number | undefined;
 }
