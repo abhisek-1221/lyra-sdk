@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -150,7 +151,7 @@ func statusError(status int, body []byte, path string, params map[string]string)
 		e.ID = resourceID(params, path)
 	}
 
-	detail := truncate(strings.TrimSpace(p.message), maxMessageLen)
+	detail := truncate(strings.TrimSpace(stripHTML(p.message, "")), maxMessageLen)
 	if !parsed && kind == KindAPI {
 		detail = bodySnippet(body)
 	}
@@ -174,7 +175,18 @@ func bodySnippet(body []byte) string {
 	if len(trimmed) == 0 || trimmed[0] == '{' || trimmed[0] == '[' {
 		return ""
 	}
-	return truncate(strings.Join(strings.Fields(string(trimmed)), " "), maxSnippetLen)
+	return truncate(strings.Join(strings.Fields(stripHTML(string(trimmed), " ")), " "), maxSnippetLen)
+}
+
+var (
+	// htmlHidden matches elements whose content is not text to read.
+	htmlHidden = regexp.MustCompile(`(?is)<(?:script|style)\b.*?(?:</(?:script|style)\s*>|\z)`)
+	htmlTag    = regexp.MustCompile(`<(?:!--(?s:.*?)--|[a-zA-Z/!][^>]*)>`)
+)
+
+// stripHTML replaces every HTML tag in s with sep.
+func stripHTML(s, sep string) string {
+	return htmlTag.ReplaceAllString(htmlHidden.ReplaceAllString(s, sep), sep)
 }
 
 // truncate cuts s to at most n bytes on a rune boundary, marking the cut.

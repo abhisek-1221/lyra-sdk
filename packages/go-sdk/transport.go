@@ -38,16 +38,19 @@ type transport struct {
 	maxRetries int
 	// maxRetryAfter caps how long a server-requested Retry-After wait may be.
 	maxRetryAfter time.Duration
-	httpClient    *http.Client
+	// requestTimeout bounds one attempt, including reading its body. 0 disables it.
+	requestTimeout time.Duration
+	httpClient     *http.Client
 }
 
 func newTransport(apiKey string, cfg config) *transport {
 	return &transport{
-		apiKey:        apiKey,
-		baseURL:       strings.TrimRight(cfg.baseURL, "/"),
-		maxRetries:    cfg.maxRetries,
-		maxRetryAfter: cfg.maxRetryAfter,
-		httpClient:    redirectSafeClient(cfg.httpClient),
+		apiKey:         apiKey,
+		baseURL:        strings.TrimRight(cfg.baseURL, "/"),
+		maxRetries:     cfg.maxRetries,
+		maxRetryAfter:  cfg.maxRetryAfter,
+		requestTimeout: cfg.requestTimeout,
+		httpClient:     redirectSafeClient(cfg.httpClient),
 	}
 }
 
@@ -81,61 +84,44 @@ func getJSON[T any](ctx context.Context, t *transport, path string, params map[s
 }
 
 func (t *transport) get(ctx context.Context, path string, params map[string]string, dest any) error {
-	var lastErr error
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.buildURL(path, params), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(apiKeyHeader, t.apiKey)
 
+	var lastErr error
 	for attempt := 0; attempt <= t.maxRetries; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.buildURL(path, params), nil)
-		if err != nil {
-			return err
+		resp, body, err := t.attempt(req, path)
+		// Read Retry-After from the headers even when the body broke mid-read,
+		// so the server's requested delay is still honoured.
+		var delay time.Duration
+		var hasRetryAfter bool
+		if resp != nil {
+			delay, hasRetryAfter = retryAfter(resp.Header.Get("Retry-After"), t.maxRetryAfter)
 		}
-		req.Header.Set(apiKeyHeader, t.apiKey)
-
-		resp, err := t.httpClient.Do(req)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
 			lastErr = err
-			if attempt < t.maxRetries {
-				if sleepErr := sleepBackoff(ctx, attempt); sleepErr != nil {
-					return sleepErr
-				}
-				continue
+			if attempt == t.maxRetries {
+				break
 			}
-			break
+			if !hasRetryAfter || !retryable(resp.StatusCode, nil) {
+				delay = backoff(attempt)
+			}
+			if sleepErr := sleep(ctx, delay); sleepErr != nil {
+				return sleepErr
+			}
+			continue
 		}
 
-		success := resp.StatusCode >= 200 && resp.StatusCode < 300
-		limit := int64(maxErrorBodyBytes)
-		if success {
-			limit = maxSuccessBodyBytes
-		}
-		// Read Retry-After from the headers up front so a body that breaks
-		// mid-read still honours the server's requested delay.
-		delay, hasRetryAfter := retryAfter(resp.Header.Get("Retry-After"), t.maxRetryAfter)
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-		resp.Body.Close()
-		if readErr != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			lastErr = readErr
-			if attempt < t.maxRetries {
-				if !hasRetryAfter || !retryable(resp.StatusCode, nil) {
-					delay = backoff(attempt)
-				}
-				if sleepErr := sleep(ctx, delay); sleepErr != nil {
-					return sleepErr
-				}
-				continue
-			}
-			break
-		}
-
+		success, limit := bodyLimit(resp)
 		if success {
 			if int64(len(body)) > limit {
 				return fmt.Errorf("lyra-sdk: %s response body exceeds %d bytes", path, limit)
@@ -166,16 +152,52 @@ func (t *transport) get(ctx context.Context, path string, params map[string]stri
 	return &Error{Kind: KindAPI, Message: message, cause: lastErr}
 }
 
+// attempt sends req and reads its body, up to one byte over bodyLimit,
+// within the request timeout. resp is non-nil when only the body read failed.
+func (t *transport) attempt(req *http.Request, path string) (*http.Response, []byte, error) {
+	ctx := req.Context()
+	attemptCtx := ctx
+	if t.requestTimeout > 0 {
+		var cancel context.CancelFunc
+		attemptCtx, cancel = context.WithTimeout(ctx, t.requestTimeout)
+		defer cancel()
+	}
+	// timedOut replaces an error caused by the request timeout, so that it never
+	// matches context.DeadlineExceeded, which means the caller's own deadline.
+	timedOut := func(err error) error {
+		if attemptCtx.Err() != nil && ctx.Err() == nil {
+			return fmt.Errorf("%s request timed out after %v", path, t.requestTimeout)
+		}
+		return err
+	}
+
+	resp, err := t.httpClient.Do(req.WithContext(attemptCtx))
+	if err != nil {
+		return nil, nil, timedOut(err)
+	}
+	defer resp.Body.Close()
+	_, limit := bodyLimit(resp)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return resp, nil, timedOut(err)
+	}
+	return resp, body, nil
+}
+
+// bodyLimit reports whether resp is a 2xx and how many body bytes to accept.
+func bodyLimit(resp *http.Response) (success bool, limit int64) {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return true, maxSuccessBodyBytes
+	}
+	return false, maxErrorBodyBytes
+}
+
 func (t *transport) buildURL(path string, params map[string]string) string {
 	query := url.Values{}
 	for k, v := range params {
 		query.Set(k, v)
 	}
 	return t.baseURL + "/" + path + "?" + query.Encode()
-}
-
-func sleepBackoff(ctx context.Context, attempt int) error {
-	return sleep(ctx, backoff(attempt))
 }
 
 // backoff returns a "full jitter" delay: a random duration in [0, base), where

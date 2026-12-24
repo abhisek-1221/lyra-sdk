@@ -66,7 +66,7 @@ One client is safe to share across goroutines. Build it once and pass it into th
 | Videos | `Video`, `Videos`, `VideoTitle`, `VideoTitles` |
 | Channels | `Channel`, `ChannelVideos` |
 | Playlists | `PlaylistInfo`, `PlaylistVideoIDs`, `Playlist`, `PlaylistQuery` |
-| Comments | `Comments`, `TopComments`, `CommentReplies`, `CommentsWithReplies`, `SearchComments`, `ChannelComments`, `CommentQuery`, `CommentStats`, `FlattenComments` |
+| Comments | `Comments`, `CommentPages`, `TopComments`, `CommentReplies`, `CommentsWithReplies`, `SearchComments`, `ChannelComments`, `CommentQuery`, `CommentStats`, `FlattenComments` |
 | No network | `ExtractVideoID`, `ExtractChannelID`, `ExtractUsername`, `ExtractPlaylistID`, `FormatNumber`, `FormatDate`, `RelativeTime`, `ParseDuration`, `FormatDuration`, `FormatDurationClock` |
 
 The repository example at `packages/go-sdk-examples` calls these methods with a real API key. Use it as a working tour of the client.
@@ -78,17 +78,19 @@ Methods that take a video, channel, or playlist accept a bare id or a YouTube UR
 ```go
 client, err := lyra.New(apiKey,
 	lyra.WithMaxRetries(2),
+	lyra.WithRequestTimeout(10*time.Second),
 	lyra.WithHTTPClient(http.DefaultClient),
 )
 ```
 
 | Option | Default | Use it when |
 | --- | --- | --- |
-| `WithMaxRetries(n)` | `2` extra attempts | A `429`, `5xx`, or transport error should be retried. `0` disables retries. |
-| `WithHTTPClient(client)` | `http.DefaultClient` | You need a custom timeout, proxy, or transport. Prefer a timeout on the `context.Context` for a single call. |
+| `WithMaxRetries(n)` | `2` extra attempts | A `429`, `5xx`, timeout, or transport error should be retried. `0` disables retries. |
+| `WithRequestTimeout(d)` | `10s` per attempt | Your network needs a shorter or longer limit. `0` disables it. |
+| `WithHTTPClient(client)` | `http.DefaultClient` | You need a custom proxy or transport. To bound a whole call, set a timeout on the `context.Context`. |
 | `WithBaseURL(url)` | `https://www.googleapis.com/youtube/v3` | Tests point the client at `httptest`. |
 
-Retries wait `300ms`, then `600ms`, before the extra attempts (`300ms * 2^attempt`). Auth failures, quota errors, and not-found responses are not retried. See [Errors and retries](/docs/go/errors).
+Retries wait a random time, up to `300ms` and then up to `600ms`, or as long as `Retry-After` asks. Auth failures, an exhausted quota, forbidden, and not-found responses are not retried. See [Errors and retries](/docs/go/errors).
 
 ## Identifiers
 

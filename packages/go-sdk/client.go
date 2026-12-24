@@ -18,10 +18,11 @@ func New(apiKey string, opts ...Option) (*Client, error) {
 	}
 
 	cfg := config{
-		baseURL:       defaultBaseURL,
-		maxRetries:    defaultMaxRetries,
-		maxRetryAfter: defaultMaxRetryAfter,
-		httpClient:    http.DefaultClient,
+		baseURL:        defaultBaseURL,
+		maxRetries:     defaultMaxRetries,
+		maxRetryAfter:  defaultMaxRetryAfter,
+		requestTimeout: defaultRequestTimeout,
+		httpClient:     http.DefaultClient,
 	}
 	for _, opt := range opts {
 		opt(&cfg)
