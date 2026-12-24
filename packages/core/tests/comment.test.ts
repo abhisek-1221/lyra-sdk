@@ -245,12 +245,12 @@ describe("getVideoComments", () => {
 
   it("passes order and searchTerms options", async () => {
     const http = createMockHttp({ commentThreads: SINGLE_PAGE });
-    await getVideoComments(http, "dQw4w9WgXcQ", { order: "relevance", searchTerms: "love" });
+    await getVideoComments(http, "dQw4w9WgXcQ", { order: "time", searchTerms: "love" });
 
     expect(http.get).toHaveBeenCalledWith(
       "commentThreads",
       expect.objectContaining({
-        order: "relevance",
+        order: "time",
         searchTerms: "love",
       })
     );
