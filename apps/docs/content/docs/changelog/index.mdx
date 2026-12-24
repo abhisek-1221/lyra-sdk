@@ -7,6 +7,20 @@ icon: List
 <Updates>
 
   <Update label="Unreleased">
+    ### Go SDK
+
+    * Added `CommentPages` to stream comment threads page by page
+    * Added `PageToken` and `MaxRequests` to `CommentOptions` and `CommentQuery`, and `Complete` and `NextPageToken` to `CommentQueryResult`
+    * Comment listings now return the threads fetched so far together with the error
+    * `CommentsWithReplies` and `WithAllReplies()` now load the replies of each thread page before requesting the next page
+    * An exhausted daily quota is never retried, whatever the status
+    * Added `WithRequestTimeout`. Each attempt now times out after 10 seconds by default and is retried
+    * Fixed searches ordered by relevance, which YouTube rejects. As in TypeScript, matches are fetched in time order and sorted by likes. Unlike in TypeScript, a search with `MaxResults: 0` still has no cap
+    * Empty pages no longer end a listing early, a thread that appears on two pages is returned once, a deleted comment no longer fails `CommentsWithReplies`, and error messages no longer contain HTML
+    * `UniqueAuthors` no longer counts comments without an author channel id
+  </Update>
+
+  <Update label="v3.2.0">
     ### Behavior Changes
 
     * A comment search without `maxResults` now returns up to 100 threads, as documented, instead of every match. Pass `maxResults: Infinity` for all of them. Listing comments without a search still has no default limit
@@ -32,18 +46,6 @@ icon: List
     * Comments by deleted authors no longer crash a listing, and a deleted comment no longer fails `commentsWithReplies()`
     * Empty pages no longer end a listing early, and a thread that appears on two pages is returned once
     * Error messages no longer contain HTML or raw JSON
-
-    ### Go SDK
-
-    * Added `CommentPages` to stream comment threads page by page
-    * Added `PageToken` and `MaxRequests` to `CommentOptions` and `CommentQuery`, and `Complete` and `NextPageToken` to `CommentQueryResult`
-    * Comment listings now return the threads fetched so far together with the error
-    * `CommentsWithReplies` and `WithAllReplies()` now load the replies of each thread page before requesting the next page
-    * An exhausted daily quota is never retried, whatever the status
-    * Added `WithRequestTimeout`. Each attempt now times out after 10 seconds by default and is retried
-    * Fixed searches ordered by relevance, with the same approximation by likes. Unlike in TypeScript, a search with `MaxResults: 0` still has no cap
-    * Fixed the same empty page, duplicate thread and deleted comment problems, and removed HTML from error messages
-    * `UniqueAuthors` no longer counts comments without an author channel id
 
     ### REST API
 
