@@ -12,6 +12,7 @@ import { getChannel, getChannelVideos } from "./modules/channel.js";
 import {
   flattenComments,
   getChannelComments,
+  getCommentPages,
   getCommentReplies,
   getCommentStats,
   getCommentsWithReplies,
@@ -34,6 +35,8 @@ import type {
   Channel,
   Comment,
   CommentOptions,
+  CommentPage,
+  CommentReplyOptions,
   CommentStats,
   CommentTextFormat,
   CommentThread,
@@ -182,17 +185,63 @@ export class YTClient {
   // Comments
   // -----------------------------------------------------------------------
 
-  /** Fetch all comment threads for a video. Auto-paginates. */
+  /**
+   * Fetch all comment threads for a video. Auto-paginates, 100 threads per request.
+   *
+   * When it fails partway, the error's `partial` holds the threads fetched so far
+   * and the `pageToken` to resume from:
+   *
+   * ```ts
+   * try {
+   *   return await client.comments(id, { maxRequests: 50 })
+   * } catch (err) {
+   *   if (err instanceof YTError && err.partial) save(err.partial)
+   *   throw err
+   * }
+   * ```
+   */
   async comments(videoUrlOrId: string, opts?: CommentOptions): Promise<CommentThread[]> {
     return getVideoComments(this.http, videoUrlOrId, opts);
   }
 
-  /** Fetch all replies to a specific comment. Auto-paginates. */
-  async commentReplies(commentId: string, textFormat?: CommentTextFormat): Promise<Comment[]> {
-    return getCommentReplies(this.http, commentId, textFormat);
+  /**
+   * Stream the comment threads of a video page by page. Each page is fetched only
+   * when the loop asks for it, so breaking out stops spending quota.
+   *
+   * ```ts
+   * for await (const { threads, nextPageToken } of client.commentPages("dQw4w9WgXcQ")) {
+   *   render(threads)
+   *   if (enough()) break // keep `nextPageToken` to resume later
+   * }
+   * ```
+   *
+   * A search with `order: "relevance"` arrives in time order: ranking it by likes
+   * takes the full set, which only `searchComments` and the other array methods have.
+   */
+  commentPages(
+    videoUrlOrId: string,
+    opts?: CommentOptions
+  ): AsyncGenerator<CommentPage, void, undefined> {
+    return getCommentPages(this.http, videoUrlOrId, opts);
   }
 
-  /** Fetch comment threads with all replies auto-fetched. */
+  /**
+   * Fetch all replies to a specific comment. Auto-paginates. Takes a text format, or
+   * options that can also cancel the call or cap its requests.
+   */
+  async commentReplies(
+    commentId: string,
+    options?: CommentTextFormat | CommentReplyOptions
+  ): Promise<Comment[]> {
+    return getCommentReplies(this.http, commentId, options);
+  }
+
+  /**
+   * Fetch comment threads with all replies auto-fetched, at one request or more per
+   * thread that has further replies. `maxRequests` caps the total; a thread the budget
+   * didn't cover has fewer `replies` than its `totalReplyCount`. So does one that was
+   * deleted meanwhile. On any other error, `partial` holds the replies loaded so far.
+   */
   async commentsWithReplies(videoUrlOrId: string, opts?: CommentOptions): Promise<CommentThread[]> {
     return getCommentsWithReplies(this.http, videoUrlOrId, opts);
   }
@@ -242,6 +291,9 @@ export class YTClient {
    *   .withAllReplies()
    *   .execute()
    * ```
+   *
+   * The result's `complete` tells whether there is more, and `nextPageToken` where to
+   * resume with `.pageToken()`. `.signal()` cancels, `.maxRequests()` caps the quota spent.
    */
   commentQuery(videoUrlOrId: string): CommentQueryBuilder {
     return new CommentQueryBuilder(this.http, videoUrlOrId);

@@ -30,6 +30,7 @@ export function yt(apiKey: string, options?: YTOptions): YTClient {
 export { YTClient } from "./client.js";
 export {
   AuthError,
+  type ErrorDetails,
   ForbiddenError,
   InvalidURLError,
   NotFoundError,
@@ -39,6 +40,7 @@ export {
 export {
   flattenComments,
   getChannelComments,
+  getCommentPages,
   getCommentReplies,
   getCommentStats,
   getCommentsWithReplies,
@@ -88,13 +90,16 @@ export type {
   Comment,
   CommentOptions,
   CommentOrder,
+  CommentPage,
   CommentQueryResult,
+  CommentReplyOptions,
   CommentStats,
   CommentTextFormat,
   CommentThread,
   I18nLanguage,
   I18nRegion,
   ParsedURL,
+  PartialComments,
   Playlist,
   PlaylistInfo,
   PlaylistQueryResult,

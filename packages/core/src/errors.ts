@@ -2,6 +2,8 @@
 // lyra-sdk — Custom error hierarchy
 // ---------------------------------------------------------------------------
 
+import type { PartialComments } from "./types.js";
+
 /** What the YouTube API reported about a failed request. */
 export interface ErrorDetails {
   message?: string | undefined;
@@ -16,6 +18,9 @@ export interface ErrorDetails {
  * All specific errors extend this so consumers can catch broadly or narrowly.
  */
 export class YTError extends Error {
+  /** Set when a comment call failed partway: what it had fetched, and where to resume. */
+  declare partial?: PartialComments;
+
   constructor(
     message: string,
     /** HTTP status of the response, when there was one. */

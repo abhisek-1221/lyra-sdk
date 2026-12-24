@@ -1,10 +1,14 @@
+import { NotFoundError, YTError } from "../errors.js";
 import type { HttpClient } from "../http.js";
 import type {
   Comment,
   CommentOptions,
+  CommentPage,
+  CommentReplyOptions,
   CommentStats,
   CommentTextFormat,
   CommentThread,
+  PartialComments,
 } from "../types.js";
 import { extractVideoId } from "../utils/index.js";
 
@@ -108,137 +112,249 @@ function buildThreadParams(opts: CommentOptions): Record<string, string> {
   return params;
 }
 
+/** What the requests of one SDK call share, thread pages and reply pages alike. */
+interface Call {
+  http: HttpClient;
+  signal: AbortSignal | undefined;
+  budget: { requestsLeft: number };
+}
+
+function startCall(
+  http: HttpClient,
+  { signal, maxRequests = Infinity }: Pick<CommentOptions, "signal" | "maxRequests">
+): Call {
+  const requestsLeft = Number.isNaN(maxRequests) ? Infinity : Math.floor(maxRequests);
+  return { http, signal, budget: { requestsLeft } };
+}
+
 interface Page<T> {
   items: T[];
   nextPageToken?: string;
 }
 
-interface PaginateOptions {
+interface PagerOptions {
   /** Stop once this many items were yielded. */
   limit?: number;
   /** Always request full pages and yield them uncut, even past the limit. */
   fullPages?: boolean;
+  /** Start from this page instead of the first. */
+  pageToken?: string | undefined;
 }
 
 /**
  * The one pagination loop behind every comment listing. Fetches a page only when
  * it is asked for, skips empty pages, drops items already seen (pages shift while
  * comments are posted), and ends on a repeated token instead of looping forever.
+ * Afterwards, or after a failure, it tells how far it got.
  */
-async function* paginate<T extends { id: string }>(
-  http: HttpClient,
-  path: string,
-  params: Record<string, string>,
-  { limit = Infinity, fullPages = false }: PaginateOptions = {}
-): AsyncGenerator<Page<T>, void, undefined> {
-  const seenIds = new Set<string>();
-  const seenTokens = new Set<string>();
-  let count = 0;
-  let pageToken: string | undefined;
+class Pager<T extends { id: string }> {
+  /** Whether at least one page was fetched. */
+  started = false;
+  /** Whether the last page was reached and nothing was cut off. */
+  complete = false;
+  /** Where to carry on without skipping an item; unset when there is no such page. */
+  nextPageToken: string | undefined;
 
-  while (count < limit) {
-    const remaining = limit - count;
-    const query: Record<string, string> = {
-      ...params,
-      maxResults: String(fullPages ? PAGE_SIZE : Math.min(remaining, PAGE_SIZE)),
-    };
-    if (pageToken) query.pageToken = pageToken;
+  constructor(
+    private readonly call: Call,
+    private readonly path: string,
+    private readonly params: Record<string, string>,
+    private readonly options: PagerOptions = {}
+  ) {
+    this.nextPageToken = options.pageToken || undefined;
+  }
 
-    const data = await http.get<{ items?: T[]; nextPageToken?: string }>(path, query);
-    const fresh = (data.items ?? []).filter((item) => {
-      if (seenIds.has(item.id)) return false;
-      seenIds.add(item.id);
-      return true;
-    });
-    const items = fullPages ? fresh : fresh.slice(0, remaining);
-    count += items.length;
+  async *pages(): AsyncGenerator<Page<T>, void, undefined> {
+    const { http, signal, budget } = this.call;
+    const { limit = Infinity, fullPages = false } = this.options;
+    const seenIds = new Set<string>();
+    const seenTokens = new Set([this.nextPageToken]);
+    let count = 0;
 
-    const next = data.nextPageToken;
-    pageToken = next && !seenTokens.has(next) ? next : undefined;
-    if (pageToken) seenTokens.add(pageToken);
+    while (count < limit && budget.requestsLeft > 0 && !this.complete) {
+      const remaining = limit - count;
+      const query: Record<string, string> = {
+        ...this.params,
+        maxResults: String(fullPages ? PAGE_SIZE : Math.min(remaining, PAGE_SIZE)),
+      };
+      if (this.nextPageToken) query.pageToken = this.nextPageToken;
 
-    if (items.length > 0) yield pageToken ? { items, nextPageToken: pageToken } : { items };
-    if (!pageToken) return;
+      budget.requestsLeft--;
+      const data = await http.get<{ items?: T[]; nextPageToken?: string }>(
+        this.path,
+        query,
+        ...(signal ? [signal] : [])
+      );
+      this.started = true;
+      const fresh = (data.items ?? []).filter((item) => {
+        if (seenIds.has(item.id)) return false;
+        seenIds.add(item.id);
+        return true;
+      });
+      const items = fullPages ? fresh : fresh.slice(0, remaining);
+      count += items.length;
+
+      const next = seenTokens.has(data.nextPageToken) ? undefined : data.nextPageToken || undefined;
+      seenTokens.add(next);
+      // The next page starts after the items that were cut off, so its token would skip them.
+      const cut = items.length < fresh.length;
+      this.nextPageToken = cut ? undefined : next;
+      this.complete = !cut && !next;
+
+      if (items.length > 0) {
+        yield this.nextPageToken ? { items, nextPageToken: this.nextPageToken } : { items };
+      }
+    }
   }
 }
 
-/** Lists the threads of `target`, the parameter that names a video or a channel. */
-async function listThreads(
+/** Adds what a failed call had fetched to its error. An abort reason belongs to the caller. */
+function attachPartial(err: unknown, partial: PartialComments, signal?: AbortSignal): void {
+  if (signal?.aborted && err === signal.reason) return;
+  if (err instanceof YTError) err.partial = partial;
+}
+
+export interface CommentListing extends PartialComments {
+  /** Whether everything asked for was returned: every thread, and every reply if loaded. */
+  complete: boolean;
+}
+
+/**
+ * Lists the threads of `target`, the parameter that names a video or a channel,
+ * and loads the replies YouTube left out when `withReplies` is set.
+ */
+export async function listThreads(
   http: HttpClient,
-  target: Record<string, string>,
-  opts: CommentOptions
-): Promise<CommentThread[]> {
+  target: { videoId: string } | { allThreadsRelatedToChannelId: string },
+  opts: CommentOptions,
+  withReplies = false
+): Promise<CommentListing> {
   const textFormat = opts.textFormat ?? "plainText";
   const limit = resolveLimit(opts);
   const ranked = isRankedSearch(opts);
   const params = { ...buildThreadParams(opts), ...target };
-
-  const threads: CommentThread[] = [];
-  for await (const page of paginate<YTCommentThreadResource>(http, "commentThreads", params, {
+  const call = startCall(http, opts);
+  const pager = new Pager<YTCommentThreadResource>(call, "commentThreads", params, {
     limit,
     fullPages: ranked,
-  })) {
-    threads.push(...page.items.map((item) => mapThread(item, textFormat)));
+    pageToken: opts.pageToken,
+  });
+
+  const threads: CommentThread[] = [];
+  let cut = false;
+  let repliesLoaded = true;
+
+  const loadReplies = async (from: number) => {
+    repliesLoaded = false;
+    repliesLoaded = await loadMissingReplies(call, threads, from, textFormat);
+  };
+  const progress = (): PartialComments => {
+    // Resuming never comes back for what is missing from the pages already read.
+    const nextPageToken = cut || !repliesLoaded ? undefined : pager.nextPageToken;
+    return nextPageToken ? { threads, nextPageToken } : { threads };
+  };
+
+  try {
+    for await (const page of pager.pages()) {
+      const from = threads.length;
+      threads.push(...page.items.map((item) => mapThread(item, textFormat)));
+      if (!withReplies) continue;
+      // Page by page, so that the next page's token leaves no replies behind. A ranked
+      // search has to wait, or it would pay for the replies of threads it then cuts.
+      if (ranked) repliesLoaded = !threads.some(lacksReplies);
+      else await loadReplies(from);
+    }
+    if (ranked) {
+      threads.sort(byLikes);
+      cut = threads.splice(limit).length > 0;
+      if (withReplies) await loadReplies(0);
+    }
+  } catch (err) {
+    if (ranked) threads.sort(byLikes);
+    if (pager.started) attachPartial(err, progress(), opts.signal);
+    throw err;
   }
 
-  if (!ranked) return threads;
-  return threads
-    .sort((a, b) => b.topLevelComment.likeCount - a.topLevelComment.likeCount)
-    .slice(0, Math.max(0, limit));
+  return { ...progress(), complete: pager.complete && !cut && repliesLoaded };
 }
 
-async function pool<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let next = 0;
+function byLikes(a: CommentThread, b: CommentThread): number {
+  return b.topLevelComment.likeCount - a.topLevelComment.likeCount;
+}
+
+function lacksReplies({ replies, totalReplyCount }: CommentThread): boolean {
+  return totalReplyCount > 0 && (!replies || replies.length < totalReplyCount);
+}
+
+/**
+ * Loads the missing replies of `threads`, starting at index `from`, in place.
+ * A thread that is gone keeps the replies it has. Any other error stops all
+ * workers, retries included, and is thrown once they have settled.
+ *
+ * @returns Whether the budget was enough to load them all.
+ */
+async function loadMissingReplies(
+  call: Call,
+  threads: CommentThread[],
+  from: number,
+  textFormat: CommentTextFormat
+): Promise<boolean> {
+  const queue: number[] = [];
+  for (let i = from; i < threads.length; i++) {
+    if (lacksReplies(threads[i]!)) queue.push(i);
+  }
+
+  // Aborted by the caller's signal or by the first fatal error, whichever comes first.
+  const stop = new AbortController();
+  const onAbort = () => stop.abort(call.signal?.reason);
+  if (call.signal?.aborted) onAbort();
+  call.signal?.addEventListener("abort", onAbort);
+
+  let allLoaded = true;
 
   async function worker() {
-    while (next < items.length) {
-      const idx = next++;
-      const item = items[idx];
-      if (item !== undefined) {
-        results[idx] = await fn(item, idx);
+    for (let i = queue.shift(); i !== undefined && !stop.signal.aborted; i = queue.shift()) {
+      const thread = threads[i]!;
+      const loaded: Comment[] = [];
+      const pager = replyPager(
+        { ...call, signal: stop.signal },
+        thread.topLevelComment.id,
+        textFormat
+      );
+      try {
+        for await (const page of pager.pages()) {
+          loaded.push(...page.items.map((item) => mapComment(item, textFormat)));
+        }
+        if (!pager.complete) allLoaded = false;
+      } catch (err) {
+        if (stop.signal.aborted || !(err instanceof NotFoundError)) stop.abort(err);
       }
+
+      const replies = pager.complete ? loaded : mergeReplies(loaded, thread.replies);
+      if (pager.started) threads[i] = { ...thread, replies };
     }
   }
 
-  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
-  await Promise.all(workers);
-  return results;
+  try {
+    await Promise.all(Array.from({ length: REPLY_FETCH_CONCURRENCY }, worker));
+  } finally {
+    call.signal?.removeEventListener("abort", onAbort);
+  }
+  if (stop.signal.aborted) throw stop.signal.reason;
+  return allLoaded;
 }
 
-export async function hydrateMissingReplies(
-  http: HttpClient,
-  threads: CommentThread[],
-  textFormat: CommentTextFormat = "plainText",
-  concurrency = REPLY_FETCH_CONCURRENCY
-): Promise<CommentThread[]> {
-  if (!Number.isFinite(concurrency) || concurrency < 1) {
-    concurrency = Math.max(1, Math.floor(REPLY_FETCH_CONCURRENCY));
-  } else {
-    concurrency = Math.floor(concurrency);
-  }
+function mergeReplies(loaded: Comment[], inline: Comment[] = []): Comment[] {
+  const loadedIds = new Set(loaded.map((reply) => reply.id));
+  return [...loaded, ...inline.filter((reply) => !loadedIds.has(reply.id))];
+}
 
-  const needsReplies = threads
-    .map((thread, index) => ({ thread, index }))
-    .filter(
-      ({ thread }) =>
-        thread.totalReplyCount > 0 &&
-        (!thread.replies || thread.replies.length < thread.totalReplyCount)
-    );
-
-  if (needsReplies.length === 0) return threads;
-
-  const updated = [...threads];
-  await pool(needsReplies, concurrency, async ({ thread, index }) => {
-    const allReplies = await getCommentReplies(http, thread.topLevelComment.id, textFormat);
-    updated[index] = { ...thread, replies: allReplies };
-  });
-
-  return updated;
+function replyPager(
+  call: Call,
+  parentId: string,
+  textFormat: CommentTextFormat
+): Pager<YTCommentResource> {
+  return new Pager(call, "comments", { part: "snippet", parentId, textFormat });
 }
 
 export async function getVideoComments(
@@ -246,18 +362,59 @@ export async function getVideoComments(
   videoUrlOrId: string,
   opts: CommentOptions = {}
 ): Promise<CommentThread[]> {
-  return listThreads(http, { videoId: resolveVideoId(videoUrlOrId) }, opts);
+  const { threads } = await listThreads(http, { videoId: resolveVideoId(videoUrlOrId) }, opts);
+  return threads;
+}
+
+/** Yields the threads of a video page by page, each fetched only when it is asked for. */
+export async function* getCommentPages(
+  http: HttpClient,
+  videoUrlOrId: string,
+  opts: CommentOptions = {}
+): AsyncGenerator<CommentPage, void, undefined> {
+  const textFormat = opts.textFormat ?? "plainText";
+  const params = { ...buildThreadParams(opts), videoId: resolveVideoId(videoUrlOrId) };
+  const pager = new Pager<YTCommentThreadResource>(
+    startCall(http, opts),
+    "commentThreads",
+    params,
+    {
+      limit: resolveLimit(opts),
+      pageToken: opts.pageToken,
+    }
+  );
+
+  let resumeFrom = pager.nextPageToken;
+  try {
+    for await (const { items, ...rest } of pager.pages()) {
+      resumeFrom = rest.nextPageToken;
+      yield { threads: items.map((item) => mapThread(item, textFormat)), ...rest };
+    }
+  } catch (err) {
+    const { started, nextPageToken } = pager;
+    // The caller already has every thread, and keeping them all would defeat streaming.
+    if (started) {
+      attachPartial(err, { threads: [], ...(nextPageToken && { nextPageToken }) }, opts.signal);
+    }
+    throw err;
+  }
+  // The budget ran out on empty pages. Without this, resuming would pay for them again.
+  if (pager.nextPageToken && pager.nextPageToken !== resumeFrom) {
+    yield { threads: [], nextPageToken: pager.nextPageToken };
+  }
 }
 
 export async function getCommentReplies(
   http: HttpClient,
   parentId: string,
-  textFormat: CommentTextFormat = "plainText"
+  options: CommentTextFormat | CommentReplyOptions = {}
 ): Promise<Comment[]> {
-  const params = { part: "snippet", parentId, textFormat };
+  const opts = typeof options === "string" ? { textFormat: options } : options;
+  const textFormat = opts.textFormat ?? "plainText";
+  const pager = replyPager(startCall(http, opts), parentId, textFormat);
 
   const comments: Comment[] = [];
-  for await (const page of paginate<YTCommentResource>(http, "comments", params)) {
+  for await (const page of pager.pages()) {
     comments.push(...page.items.map((item) => mapComment(item, textFormat)));
   }
   return comments;
@@ -268,9 +425,9 @@ export async function getCommentsWithReplies(
   videoUrlOrId: string,
   opts: CommentOptions = {}
 ): Promise<CommentThread[]> {
-  const threads = await getVideoComments(http, videoUrlOrId, opts);
-  const textFormat = opts.textFormat ?? "plainText";
-  return hydrateMissingReplies(http, threads, textFormat);
+  const target = { videoId: resolveVideoId(videoUrlOrId) };
+  const { threads } = await listThreads(http, target, opts, true);
+  return threads;
 }
 
 export async function getTopComments(
@@ -306,7 +463,8 @@ export async function getChannelComments(
   channelId: string,
   opts: CommentOptions = {}
 ): Promise<CommentThread[]> {
-  return listThreads(http, { allThreadsRelatedToChannelId: channelId }, opts);
+  const { threads } = await listThreads(http, { allThreadsRelatedToChannelId: channelId }, opts);
+  return threads;
 }
 
 export function getCommentStats(videoId: string, threads: CommentThread[]): CommentStats {

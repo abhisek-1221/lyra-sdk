@@ -6,7 +6,7 @@ import type {
   CommentTextFormat,
 } from "../types.js";
 import { extractVideoId } from "../utils/index.js";
-import { getCommentStats, getVideoComments, hydrateMissingReplies } from "./comment.js";
+import { getCommentStats, listThreads } from "./comment.js";
 
 export class CommentQueryBuilder {
   private readonly http: HttpClient;
@@ -16,6 +16,9 @@ export class CommentQueryBuilder {
   private limitValue?: number;
   private fetchAllReplies = false;
   private textFormatValue?: CommentTextFormat;
+  private signalValue?: AbortSignal;
+  private pageTokenValue?: string;
+  private maxRequestsValue?: number;
 
   constructor(http: HttpClient, videoUrlOrId: string) {
     this.http = http;
@@ -47,19 +50,40 @@ export class CommentQueryBuilder {
     return this;
   }
 
+  /** Cancel the query through this signal. `execute()` then rejects with its reason. */
+  signal(signal: AbortSignal): this {
+    this.signalValue = signal;
+    return this;
+  }
+
+  /** Resume from the `nextPageToken` of an earlier result of the same query. */
+  pageToken(token: string): this {
+    this.pageTokenValue = token;
+    return this;
+  }
+
+  /** Spend at most `n` requests, thread pages and reply pages together (retries not counted). */
+  maxRequests(n: number): this {
+    this.maxRequestsValue = n;
+    return this;
+  }
+
   async execute(): Promise<CommentQueryResult> {
     const opts: CommentOptions = {};
     if (this.orderValue !== undefined) opts.order = this.orderValue;
     if (this.limitValue !== undefined) opts.maxResults = this.limitValue;
     if (this.searchValue !== undefined) opts.searchTerms = this.searchValue;
     if (this.textFormatValue !== undefined) opts.textFormat = this.textFormatValue;
+    if (this.signalValue !== undefined) opts.signal = this.signalValue;
+    if (this.pageTokenValue !== undefined) opts.pageToken = this.pageTokenValue;
+    if (this.maxRequestsValue !== undefined) opts.maxRequests = this.maxRequestsValue;
 
-    let threads = await getVideoComments(this.http, this.videoId, opts);
-
-    if (this.fetchAllReplies) {
-      const textFormat = this.textFormatValue ?? "plainText";
-      threads = await hydrateMissingReplies(this.http, threads, textFormat);
-    }
+    const { threads, ...progress } = await listThreads(
+      this.http,
+      { videoId: this.videoId },
+      opts,
+      this.fetchAllReplies
+    );
 
     const stats = getCommentStats(this.videoId, threads);
 
@@ -68,6 +92,7 @@ export class CommentQueryBuilder {
       threads,
       totalResults: threads.length,
       stats,
+      ...progress,
     };
   }
 }

@@ -215,6 +215,39 @@ export interface CommentQueryResult {
   threads: CommentThread[];
   totalResults: number;
   stats: CommentStats;
+  /**
+   * Whether everything the query asked for was returned. False when `limit` or
+   * `maxRequests` ended it early, be it while listing threads or loading replies.
+   */
+  complete: boolean;
+  /**
+   * Pass it to `pageToken()` to load more. Missing when the listing reached its end,
+   * and when resuming would skip something: threads cut off by the limit (as in a
+   * search ranked by relevance) or replies the budget didn't cover.
+   */
+  nextPageToken?: string;
+}
+
+/** One page of a comment listing, as `commentPages` yields it. */
+export interface CommentPage {
+  /** Only empty when `maxRequests` ran out on empty pages, to pass on where to resume. */
+  threads: CommentThread[];
+  /**
+   * Pass it as `pageToken` to carry on after this page. Missing on the last page, and
+   * when a page was cut to `maxResults`, since resuming would skip the threads cut off.
+   */
+  nextPageToken?: string;
+}
+
+/** What a comment call had fetched when it failed. Found on the error as `partial`. */
+export interface PartialComments {
+  /** Empty for `commentPages`, which already handed over every thread. */
+  threads: CommentThread[];
+  /**
+   * Pass it as `pageToken` to carry on. Missing when there is no next page, and when
+   * resuming would skip something, such as replies that were still to be loaded.
+   */
+  nextPageToken?: string;
 }
 
 export type CommentOrder = "time" | "relevance";
@@ -233,7 +266,19 @@ export interface CommentOptions {
   maxResults?: number | undefined;
   searchTerms?: string | undefined;
   textFormat?: CommentTextFormat;
+  /** Start from this page: the `nextPageToken` of an earlier call with the same options. */
+  pageToken?: string | undefined;
+  /** Cancels the call at once, waits between retries included. It rejects with the signal's reason. */
+  signal?: AbortSignal | undefined;
+  /**
+   * Most requests to spend, at 1 quota unit each. Counts thread pages and reply pages,
+   * but not retries. Reaching it ends the call normally with what was fetched.
+   */
+  maxRequests?: number | undefined;
 }
+
+/** Options for loading the replies to one comment. */
+export type CommentReplyOptions = Pick<CommentOptions, "textFormat" | "signal" | "maxRequests">;
 
 // ---------------------------------------------------------------------------
 // URL parsing
