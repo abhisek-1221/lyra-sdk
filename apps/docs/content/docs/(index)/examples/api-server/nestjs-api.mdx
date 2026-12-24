@@ -106,7 +106,7 @@ import {
   HttpStatus,
 } from '@nestjs/common'
 import { Response } from 'express'
-import { AuthError, NotFoundError, QuotaError, YTError } from 'lyra-sdk'
+import { AuthError, ForbiddenError, NotFoundError, QuotaError, YTError } from 'lyra-sdk'
 import { TranscriptError } from 'lyra-sdk/transcript'
 import { ZodError } from 'zod'
 
@@ -131,6 +131,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     if (err instanceof AuthError) {
       res.status(HttpStatus.UNAUTHORIZED).json({ error: { code: 401, message: err.message } })
+      return
+    }
+    if (err instanceof ForbiddenError) {
+      res.status(HttpStatus.FORBIDDEN).json({ error: { code: 403, message: err.message } })
       return
     }
     if (err instanceof QuotaError) {

@@ -158,7 +158,7 @@ Array<{ id, videoId, channelId, topLevelComment, totalReplyCount, replies? }>
 
 ```ts
 // Parameters
-{ videoId: string, limit?: number } // limit: 1–50, default 10
+{ videoId: string, limit?: number } // limit: 1–100, default 20
 // Returns
 Array<{ id, videoId, channelId, topLevelComment, totalReplyCount }>
 ```
@@ -167,7 +167,7 @@ Array<{ id, videoId, channelId, topLevelComment, totalReplyCount }>
 
 ```ts
 // Parameters
-{ videoId: string, query: string }
+{ videoId: string, query: string, maxResults?: number } // maxResults: 1–100, default 20
 // Returns
 Array<{ id, videoId, channelId, topLevelComment, totalReplyCount }>
 ```
@@ -274,7 +274,7 @@ const result = await generateText({
 
 ## Error Handling
 
-All tools throw native SDK errors (`NotFoundError`, `QuotaError`, `AuthError`) when API calls fail. The Vercel AI SDK catches these and passes error messages to the LLM, which can self-correct or inform the user:
+All tools throw native SDK errors (`NotFoundError`, `ForbiddenError`, `QuotaError`, `AuthError`) when API calls fail. The Vercel AI SDK catches these and passes error messages to the LLM, which can self-correct or inform the user:
 
 ```ts
 // The LLM receives the error message and can retry or explain:

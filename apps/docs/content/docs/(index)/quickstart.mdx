@@ -137,7 +137,7 @@ const jaCategories = await client.videoCategoriesByRegion('JP', 'ja')
 Fetch comments, replies, and aggregate stats for any video:
 
 ```ts
-const threads = await client.comments('dQw4w9WgXcQ')
+const threads = await client.comments('dQw4w9WgXcQ', { maxResults: 100 })
 const top5 = await client.topComments('dQw4w9WgXcQ', 5)
 const stats = client.commentStats('dQw4w9WgXcQ', threads)
 

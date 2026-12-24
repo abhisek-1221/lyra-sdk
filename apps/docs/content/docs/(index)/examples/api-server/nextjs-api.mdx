@@ -111,7 +111,7 @@ export const client = apiKey ? yt(apiKey) : null
 
 ```ts title="src/lib/errors.ts"
 import { NextResponse } from 'next/server'
-import { AuthError, NotFoundError, QuotaError, YTError } from 'lyra-sdk'
+import { AuthError, ForbiddenError, NotFoundError, QuotaError, YTError } from 'lyra-sdk'
 import { TranscriptError } from 'lyra-sdk/transcript'
 
 export function handleError(err: unknown) {
@@ -120,6 +120,9 @@ export function handleError(err: unknown) {
   }
   if (err instanceof AuthError) {
     return NextResponse.json({ error: { code: 401, message: err.message } }, { status: 401 })
+  }
+  if (err instanceof ForbiddenError) {
+    return NextResponse.json({ error: { code: 403, message: err.message } }, { status: 403 })
   }
   if (err instanceof QuotaError) {
     return NextResponse.json({ error: { code: 429, message: err.message } }, { status: 429 })

@@ -59,7 +59,7 @@ export const client = API_KEY ? yt(API_KEY) : null
 
 ```ts title="src/errors.ts"
 import type { ErrorHandler } from 'hono'
-import { AuthError, NotFoundError, QuotaError, YTError } from 'lyra-sdk'
+import { AuthError, ForbiddenError, NotFoundError, QuotaError, YTError } from 'lyra-sdk'
 import { TranscriptError } from 'lyra-sdk/transcript'
 
 export const onError: ErrorHandler = (err, c) => {
@@ -68,6 +68,9 @@ export const onError: ErrorHandler = (err, c) => {
   }
   if (err instanceof AuthError) {
     return c.json({ error: { code: 401, message: err.message } }, 401)
+  }
+  if (err instanceof ForbiddenError) {
+    return c.json({ error: { code: 403, message: err.message } }, 403)
   }
   if (err instanceof QuotaError) {
     return c.json({ error: { code: 429, message: err.message } }, 429)
