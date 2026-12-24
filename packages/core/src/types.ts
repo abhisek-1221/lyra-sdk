@@ -221,7 +221,15 @@ export type CommentOrder = "time" | "relevance";
 export type CommentTextFormat = "html" | "plainText";
 
 export interface CommentOptions {
+  /**
+   * YouTube can't combine `searchTerms` with `"relevance"`. Such a search fetches
+   * matches in time order and sorts them by likes, as an approximation.
+   */
   order?: CommentOrder | undefined;
+  /**
+   * Maximum number of threads to return. Defaults to 100 with `searchTerms` and to
+   * no limit without. Pass `Infinity` to fetch every match of a search.
+   */
   maxResults?: number | undefined;
   searchTerms?: string | undefined;
   textFormat?: CommentTextFormat;

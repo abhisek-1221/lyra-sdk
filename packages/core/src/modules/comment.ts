@@ -12,7 +12,8 @@ interface YTCommentSnippet {
   authorDisplayName: string;
   authorProfileImageUrl: string;
   authorChannelUrl: string;
-  authorChannelId: { value: string };
+  /** Missing for some deleted authors. */
+  authorChannelId?: { value?: string };
   textDisplay: string;
   textOriginal?: string;
   likeCount: number;
@@ -41,17 +42,8 @@ interface YTCommentThreadResource {
   replies?: { comments: YTCommentResource[] };
 }
 
-interface YTCommentThreadListResponse {
-  items: YTCommentThreadResource[];
-  nextPageToken?: string;
-}
-
-interface YTCommentListResponse {
-  items: YTCommentResource[];
-  nextPageToken?: string;
-}
-
 const PAGE_SIZE = 100;
+const DEFAULT_SEARCH_LIMIT = 100;
 const REPLY_FETCH_CONCURRENCY = 5;
 
 function mapComment(c: YTCommentResource, textFormat: CommentTextFormat): Comment {
@@ -60,7 +52,7 @@ function mapComment(c: YTCommentResource, textFormat: CommentTextFormat): Commen
     authorName: c.snippet.authorDisplayName,
     authorProfileImage: c.snippet.authorProfileImageUrl,
     authorChannelUrl: c.snippet.authorChannelUrl,
-    authorChannelId: c.snippet.authorChannelId.value,
+    authorChannelId: c.snippet.authorChannelId?.value ?? "",
     text:
       textFormat === "plainText"
         ? (c.snippet.textOriginal ?? c.snippet.textDisplay)
@@ -94,16 +86,105 @@ function resolveVideoId(urlOrId: string): string {
   return extractVideoId(urlOrId) ?? urlOrId;
 }
 
-function buildParams(opts: CommentOptions, maxResults: number = PAGE_SIZE): Record<string, string> {
-  const sanitized = !Number.isFinite(maxResults) || maxResults < 1 ? 1 : Math.floor(maxResults);
-  const params: Record<string, string> = {
-    part: "snippet,replies",
-    maxResults: String(Math.min(sanitized, PAGE_SIZE)),
-  };
-  if (opts.order) params.order = opts.order;
+/** A search is bounded by default; a plain listing is not. */
+function resolveLimit({ maxResults, searchTerms }: CommentOptions): number {
+  if (maxResults === undefined || Number.isNaN(maxResults)) {
+    return searchTerms ? DEFAULT_SEARCH_LIMIT : Infinity;
+  }
+  return Math.floor(maxResults);
+}
+
+/** YouTube rejects `searchTerms` with `order=relevance`, so such a search is ranked here instead. */
+function isRankedSearch(opts: CommentOptions): boolean {
+  return Boolean(opts.searchTerms) && opts.order === "relevance";
+}
+
+function buildThreadParams(opts: CommentOptions): Record<string, string> {
+  const params: Record<string, string> = { part: "snippet,replies" };
+  const order = isRankedSearch(opts) ? "time" : opts.order;
+  if (order) params.order = order;
   if (opts.searchTerms) params.searchTerms = opts.searchTerms;
   if (opts.textFormat) params.textFormat = opts.textFormat;
   return params;
+}
+
+interface Page<T> {
+  items: T[];
+  nextPageToken?: string;
+}
+
+interface PaginateOptions {
+  /** Stop once this many items were yielded. */
+  limit?: number;
+  /** Always request full pages and yield them uncut, even past the limit. */
+  fullPages?: boolean;
+}
+
+/**
+ * The one pagination loop behind every comment listing. Fetches a page only when
+ * it is asked for, skips empty pages, drops items already seen (pages shift while
+ * comments are posted), and ends on a repeated token instead of looping forever.
+ */
+async function* paginate<T extends { id: string }>(
+  http: HttpClient,
+  path: string,
+  params: Record<string, string>,
+  { limit = Infinity, fullPages = false }: PaginateOptions = {}
+): AsyncGenerator<Page<T>, void, undefined> {
+  const seenIds = new Set<string>();
+  const seenTokens = new Set<string>();
+  let count = 0;
+  let pageToken: string | undefined;
+
+  while (count < limit) {
+    const remaining = limit - count;
+    const query: Record<string, string> = {
+      ...params,
+      maxResults: String(fullPages ? PAGE_SIZE : Math.min(remaining, PAGE_SIZE)),
+    };
+    if (pageToken) query.pageToken = pageToken;
+
+    const data = await http.get<{ items?: T[]; nextPageToken?: string }>(path, query);
+    const fresh = (data.items ?? []).filter((item) => {
+      if (seenIds.has(item.id)) return false;
+      seenIds.add(item.id);
+      return true;
+    });
+    const items = fullPages ? fresh : fresh.slice(0, remaining);
+    count += items.length;
+
+    const next = data.nextPageToken;
+    pageToken = next && !seenTokens.has(next) ? next : undefined;
+    if (pageToken) seenTokens.add(pageToken);
+
+    if (items.length > 0) yield pageToken ? { items, nextPageToken: pageToken } : { items };
+    if (!pageToken) return;
+  }
+}
+
+/** Lists the threads of `target`, the parameter that names a video or a channel. */
+async function listThreads(
+  http: HttpClient,
+  target: Record<string, string>,
+  opts: CommentOptions
+): Promise<CommentThread[]> {
+  const textFormat = opts.textFormat ?? "plainText";
+  const limit = resolveLimit(opts);
+  const ranked = isRankedSearch(opts);
+  const params = { ...buildThreadParams(opts), ...target };
+
+  const threads: CommentThread[] = [];
+  for await (const page of paginate<YTCommentThreadResource>(http, "commentThreads", params, {
+    limit,
+    fullPages: ranked,
+  })) {
+    threads.push(...page.items.map((item) => mapThread(item, textFormat)));
+  }
+
+  if (!ranked) return threads;
+  return threads
+    .sort((a, b) => b.topLevelComment.likeCount - a.topLevelComment.likeCount)
+    .slice(0, Math.max(0, limit));
 }
 
 async function pool<T, R>(
@@ -165,37 +246,7 @@ export async function getVideoComments(
   videoUrlOrId: string,
   opts: CommentOptions = {}
 ): Promise<CommentThread[]> {
-  const videoId = resolveVideoId(videoUrlOrId);
-  const textFormat = opts.textFormat ?? "plainText";
-  const maxItems = Number.isFinite(opts.maxResults) ? Math.floor(opts.maxResults!) : Infinity;
-  if (maxItems <= 0) return [];
-
-  const threads: CommentThread[] = [];
-  let pageToken: string | undefined;
-
-  do {
-    const remaining = maxItems === Infinity ? PAGE_SIZE : maxItems - threads.length;
-    if (remaining <= 0) break;
-
-    const params: Record<string, string> = {
-      ...buildParams(opts, remaining),
-      videoId,
-    };
-    if (pageToken) params.pageToken = pageToken;
-
-    const data = await http.get<YTCommentThreadListResponse>("commentThreads", params);
-
-    if (!data.items?.length) break;
-
-    for (const item of data.items) {
-      threads.push(mapThread(item, textFormat));
-      if (threads.length >= maxItems) break;
-    }
-
-    pageToken = threads.length >= maxItems ? undefined : data.nextPageToken;
-  } while (pageToken);
-
-  return threads;
+  return listThreads(http, { videoId: resolveVideoId(videoUrlOrId) }, opts);
 }
 
 export async function getCommentReplies(
@@ -203,29 +254,12 @@ export async function getCommentReplies(
   parentId: string,
   textFormat: CommentTextFormat = "plainText"
 ): Promise<Comment[]> {
+  const params = { part: "snippet", parentId, textFormat };
+
   const comments: Comment[] = [];
-  let pageToken: string | undefined;
-
-  do {
-    const params: Record<string, string> = {
-      part: "snippet",
-      parentId,
-      maxResults: String(PAGE_SIZE),
-      textFormat,
-    };
-    if (pageToken) params.pageToken = pageToken;
-
-    const data = await http.get<YTCommentListResponse>("comments", params);
-
-    if (!data.items?.length) break;
-
-    for (const item of data.items) {
-      comments.push(mapComment(item, textFormat));
-    }
-
-    pageToken = data.nextPageToken;
-  } while (pageToken);
-
+  for await (const page of paginate<YTCommentResource>(http, "comments", params)) {
+    comments.push(...page.items.map((item) => mapComment(item, textFormat)));
+  }
   return comments;
 }
 
@@ -260,6 +294,8 @@ export async function searchComments(
 ): Promise<CommentThread[]> {
   return getVideoComments(http, videoUrlOrId, {
     ...opts,
+    // Set here too, so that an empty query doesn't become an unlimited listing.
+    maxResults: opts.maxResults ?? DEFAULT_SEARCH_LIMIT,
     searchTerms: query,
     textFormat: opts.textFormat ?? "plainText",
   });
@@ -270,36 +306,7 @@ export async function getChannelComments(
   channelId: string,
   opts: CommentOptions = {}
 ): Promise<CommentThread[]> {
-  const textFormat = opts.textFormat ?? "plainText";
-  const maxItems = Number.isFinite(opts.maxResults) ? Math.floor(opts.maxResults!) : Infinity;
-  if (maxItems <= 0) return [];
-
-  const threads: CommentThread[] = [];
-  let pageToken: string | undefined;
-
-  do {
-    const remaining = maxItems === Infinity ? PAGE_SIZE : maxItems - threads.length;
-    if (remaining <= 0) break;
-
-    const params: Record<string, string> = {
-      ...buildParams(opts, remaining),
-      allThreadsRelatedToChannelId: channelId,
-    };
-    if (pageToken) params.pageToken = pageToken;
-
-    const data = await http.get<YTCommentThreadListResponse>("commentThreads", params);
-
-    if (!data.items?.length) break;
-
-    for (const item of data.items) {
-      threads.push(mapThread(item, textFormat));
-      if (threads.length >= maxItems) break;
-    }
-
-    pageToken = threads.length >= maxItems ? undefined : data.nextPageToken;
-  } while (pageToken);
-
-  return threads;
+  return listThreads(http, { allThreadsRelatedToChannelId: channelId }, opts);
 }
 
 export function getCommentStats(videoId: string, threads: CommentThread[]): CommentStats {
@@ -315,7 +322,7 @@ export function getCommentStats(videoId: string, threads: CommentThread[]): Comm
     totalReplies += Math.max(0, t.totalReplyCount - (t.replies?.length ?? 0));
   }
 
-  const uniqueAuthors = new Set(allComments.map((c) => c.authorChannelId)).size;
+  const uniqueAuthors = new Set(allComments.map((c) => c.authorChannelId).filter(Boolean)).size;
   const totalLikes = allComments.reduce((sum, c) => sum + c.likeCount, 0);
   const mostLiked = allComments.reduce<Comment | null>(
     (best, c) => (c.likeCount > (best?.likeCount ?? -1) ? c : best),

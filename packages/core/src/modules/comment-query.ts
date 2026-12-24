@@ -56,10 +56,6 @@ export class CommentQueryBuilder {
 
     let threads = await getVideoComments(this.http, this.videoId, opts);
 
-    if (this.limitValue && threads.length > this.limitValue) {
-      threads = threads.slice(0, this.limitValue);
-    }
-
     if (this.fetchAllReplies) {
       const textFormat = this.textFormatValue ?? "plainText";
       threads = await hydrateMissingReplies(this.http, threads, textFormat);

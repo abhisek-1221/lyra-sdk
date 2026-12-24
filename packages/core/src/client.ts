@@ -202,9 +202,18 @@ export class YTClient {
     return getTopComments(this.http, videoUrlOrId, limit);
   }
 
-  /** Search comments by keyword. */
-  async searchComments(videoUrlOrId: string, query: string): Promise<CommentThread[]> {
-    return searchComments(this.http, videoUrlOrId, query);
+  /**
+   * Search comments by keyword. Returns up to 100 threads unless `maxResults` is set.
+   *
+   * YouTube can't rank a search by relevance, so `order: "relevance"` is
+   * approximated: matches are fetched newest first, then sorted by likes.
+   */
+  async searchComments(
+    videoUrlOrId: string,
+    query: string,
+    opts?: Omit<CommentOptions, "searchTerms">
+  ): Promise<CommentThread[]> {
+    return searchComments(this.http, videoUrlOrId, query, opts);
   }
 
   /** Fetch all comment threads for a channel. */
