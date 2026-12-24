@@ -10,4 +10,5 @@ if (!API_KEY) {
   process.exit(1);
 }
 
-export const client = yt(API_KEY);
+/** `YOUTUBE_BASE_URL` points the API at another server, such as a fake one in tests. */
+export const client = yt(API_KEY, { baseUrl: process.env.YOUTUBE_BASE_URL });
