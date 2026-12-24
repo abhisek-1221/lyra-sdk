@@ -221,7 +221,15 @@ export type CommentOrder = "time" | "relevance";
 export type CommentTextFormat = "html" | "plainText";
 
 export interface CommentOptions {
+  /**
+   * YouTube can't combine `searchTerms` with `"relevance"`. Such a search fetches
+   * matches in time order and sorts them by likes, as an approximation.
+   */
   order?: CommentOrder | undefined;
+  /**
+   * Maximum number of threads to return. Defaults to 100 with `searchTerms` and to
+   * no limit without. Pass `Infinity` to fetch every match of a search.
+   */
   maxResults?: number | undefined;
   searchTerms?: string | undefined;
   textFormat?: CommentTextFormat;
@@ -247,6 +255,11 @@ export interface ParsedURL {
 export interface YTOptions {
   /** Base URL override — useful for testing with a mock server. */
   baseUrl?: string | undefined;
-  /** Max retries on transient / 5xx errors. Default: 2. */
+  /** Max retries on timeouts, network failures, rate limits and 5xx errors. Default: 2. */
   maxRetries?: number | undefined;
+  /**
+   * Time limit in milliseconds for each attempt, including reading the body.
+   * Timed-out attempts are retried. Default: 10 000. Pass 0 to disable.
+   */
+  timeoutMs?: number | undefined;
 }
