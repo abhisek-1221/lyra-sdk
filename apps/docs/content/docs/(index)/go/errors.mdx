@@ -15,7 +15,9 @@ if err != nil {
 	case errors.Is(err, lyra.ErrQuota):
 		// Daily quota is exhausted. Retrying immediately will not help.
 	case errors.Is(err, lyra.ErrAuth):
-		// The API key is missing, invalid, or not allowed to call the Data API.
+		// The API key is missing, invalid, or expired.
+	case errors.Is(err, lyra.ErrForbidden):
+		// YouTube refused, for example because comments are disabled.
 	default:
 		return err
 	}
@@ -25,10 +27,13 @@ if err != nil {
 | Sentinel | When |
 | --- | --- |
 | `ErrNotFound` | The resource does not exist, or YouTube returned HTTP 404. |
-| `ErrAuth` | HTTP 401, or HTTP 403 whose body says the API key was rejected. |
-| `ErrQuota` | Other HTTP 403 responses, including an exhausted quota. |
+| `ErrAuth` | HTTP 401, or a response whose reason says the API key is invalid or expired. |
+| `ErrQuota` | The daily quota or a rate limit is exhausted, including HTTP 429. |
+| `ErrForbidden` | Any other HTTP 403, such as a video with comments disabled. `Reason` is then `"commentsDisabled"`. |
 
 `VideoTitle` and `VideoTitles` are the exception. A missing video returns the placeholder `"Video {id}"` and a nil error.
+
+Comment listings return the threads fetched before the failure together with the error. See [Comments](/docs/go/comments).
 
 ## Inspect the error
 
@@ -42,21 +47,22 @@ if errors.As(err, &apiErr) {
 
 | Field | Meaning |
 | --- | --- |
-| `Kind` | `KindNotFound`, `KindQuota`, `KindAuth`, or `KindAPI` |
+| `Kind` | `KindNotFound`, `KindQuota`, `KindAuth`, `KindForbidden`, or `KindAPI` |
 | `Status` | HTTP status. `0` when the failure happened before a response |
-| `Message` | Text returned by `Error()` |
+| `Reason` | YouTube's machine-readable reason, such as `"commentsDisabled"`. Empty when there was none |
+| `Message` | Text returned by `Error()`, without HTML tags |
 | `Resource` | `"Video"`, `"Channel"`, `"Playlist"`, `"Comment"`, and similar |
 | `ID` | The id sent for that resource, when there is one |
 
-`KindAPI` is a YouTube response that is not auth, quota, or not-found, or a transport failure after retries are exhausted. `errors.Is(err, lyra.ErrNotFound)` is false for `KindAPI`. Use `errors.As` when you need the status code.
+`KindAPI` is a YouTube response that is not auth, quota, forbidden, or not-found, or a transport failure after retries are exhausted. `errors.Is(err, lyra.ErrNotFound)` is false for `KindAPI`. Use `errors.As` when you need the status code.
 
 `Unwrap` returns the transport or read error preserved after retries. Context cancellation and deadline errors are returned as-is and are not wrapped.
 
 ## Retries
 
-`New` retries a `429`, a `5xx`, a transport error, and a failed body read. The default is two extra attempts. Auth, quota, and not-found responses return immediately.
+The client retries a `429`, a `5xx`, a rate limit reported as a `403`, a timed out attempt, a transport error, and a failed body read. The default is two extra attempts. Auth, exhausted quota, forbidden, and not-found responses return immediately.
 
-The wait before each extra attempt is `300ms * 2^attempt`: 300ms, then 600ms. The wait stops when the context is canceled.
+The wait before each extra attempt is random, up to 300ms and then up to 600ms, doubling up to 10 seconds. A `Retry-After` header replaces it, capped at 30 seconds. The wait stops when the context is canceled.
 
 ```go
 client, err := lyra.New(apiKey, lyra.WithMaxRetries(4))
@@ -64,7 +70,17 @@ client, err := lyra.New(apiKey, lyra.WithMaxRetries(4))
 
 `WithMaxRetries(0)` disables retries. A negative value is treated as `0`.
 
-Set the deadline on the context. Retries honor it, and a timeout is not classified as `ErrQuota` or `ErrAuth`.
+## Timeouts
+
+Each attempt times out after 10 seconds, including reading the response, and is then retried. Change the limit with `WithRequestTimeout`. `0` disables it.
+
+```go
+client, err := lyra.New(apiKey, lyra.WithRequestTimeout(5*time.Second))
+```
+
+When every attempt times out, the error is a `KindAPI` error, not `context.DeadlineExceeded`.
+
+To bound a whole call, set a deadline on the context. Retries honor it, and the call returns `context.DeadlineExceeded` as soon as it passes.
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
