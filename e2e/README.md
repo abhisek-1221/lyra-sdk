@@ -12,15 +12,15 @@ exactly the way a real consumer would — not the source.
 | `video.e2e.test.ts` | `video`, `videos`, `videoTitle`, `videoTitles` | ~5 |
 | `channel.e2e.test.ts` | `channel`, `channelVideos` | ~4 |
 | `playlist.e2e.test.ts` | `playlistInfo`, `playlistVideoIds`, `playlist`, `playlistQuery` | ~6 |
-| `comments.e2e.test.ts` | `comments`, `topComments` | ~3 |
+| `comments.e2e.test.ts` | `comments`, `topComments`, `searchComments` | ~3 |
 | `i18n.e2e.test.ts` | `regions`, `languages` | ~2 |
 | `transcript.e2e.test.ts` | `transcribeVideo` | 0 (no Data API) |
 
-`searchComments` is intentionally not covered at this layer — keyword
-search on `commentThreads.list` carries a non-trivial quota cost and is
-exercised by the unit tests under `packages/core/tests/`.
+`searchComments` is covered with a small limit and a budget of 2 requests.
+It is the only check that a search by relevance works on the live API,
+which rejects `searchTerms` combined with `order=relevance`.
 
-A full run costs roughly **19 quota units** out of the daily 10,000
+A full run costs roughly **20 quota units** out of the daily 10,000
 allotment. The transcript module is excluded from quota cost — it talks
 to the public innertube + `timedtext` endpoints, not the Data API.
 
