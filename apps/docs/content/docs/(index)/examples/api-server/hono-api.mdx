@@ -359,6 +359,10 @@ const app = new Hono()
 
 app.get('/comments/:videoId', async (c) => {
   const maxResults = c.req.query('maxResults') ? Number(c.req.query('maxResults')) : 100
+  // Also rejects NaN, which the SDK would take as no limit.
+  if (!(maxResults >= 1 && maxResults <= 500)) {
+    return c.json({ error: { code: 400, message: 'maxResults must be from 1 to 500' } }, 400)
+  }
   const threads = await client!.comments(c.req.param('videoId'), {
     order: c.req.query('order') as any,
     searchTerms: c.req.query('search'),
@@ -369,6 +373,10 @@ app.get('/comments/:videoId', async (c) => {
 
 app.get('/comments/:videoId/top', async (c) => {
   const limit = c.req.query('limit') ? Number(c.req.query('limit')) : 10
+  // Also rejects NaN.
+  if (!(limit >= 1 && limit <= 100)) {
+    return c.json({ error: { code: 400, message: 'limit must be from 1 to 100' } }, 400)
+  }
   const threads = await client!.topComments(c.req.param('videoId'), limit)
   return c.json(threads)
 })

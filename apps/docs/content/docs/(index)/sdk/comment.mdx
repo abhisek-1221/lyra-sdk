@@ -24,7 +24,7 @@ Fetch the comment threads of a video. Without `maxResults` it fetches all of the
 const threads = await client.comments('dQw4w9WgXcQ', { maxResults: 50 })
 
 for (const thread of threads) {
-  console.log(`@${thread.topLevelComment.authorName}: ${thread.topLevelComment.text}`)
+  console.log(`${thread.topLevelComment.authorName}: ${thread.topLevelComment.text}`)
   console.log(`  ${thread.totalReplyCount} replies`)
 }
 ```
@@ -69,7 +69,7 @@ const threads = await client.comments('https://youtu.be/dQw4w9WgXcQ', { maxResul
 | Property              | Type      | Description                              |
 | --------------------- | --------- | ---------------------------------------- |
 | `id`                  | `string`  | Comment ID                               |
-| `authorName`          | `string`  | Display name of the commenter            |
+| `authorName`          | `string`  | Display name of the commenter, usually a handle such as `@name` |
 | `authorProfileImage`  | `string`  | Avatar URL                               |
 | `authorChannelUrl`    | `string`  | Channel URL of the commenter             |
 | `authorChannelId`     | `string`  | Channel ID of the commenter. Empty for some deleted authors |
@@ -114,7 +114,7 @@ Fetch all replies to a specific comment. Auto-paginates. `options` is a text for
 const replies = await client.commentReplies('UgwSomeCommentId')
 
 for (const reply of replies) {
-  console.log(`  @${reply.authorName}: ${reply.text}`)
+  console.log(`  ${reply.authorName}: ${reply.text}`)
 }
 ```
 
@@ -135,9 +135,9 @@ const threads = await client.commentsWithReplies('dQw4w9WgXcQ', {
 })
 
 for (const thread of threads) {
-  console.log(`@${thread.topLevelComment.authorName}: ${thread.topLevelComment.text}`)
+  console.log(`${thread.topLevelComment.authorName}: ${thread.topLevelComment.text}`)
   for (const reply of thread.replies ?? []) {
-    console.log(`  └─ @${reply.authorName}: ${reply.text}`)
+    console.log(`  └─ ${reply.authorName}: ${reply.text}`)
   }
 }
 ```
@@ -159,7 +159,7 @@ const top5 = await client.topComments('dQw4w9WgXcQ', 5)
 
 for (const thread of top5) {
   const c = thread.topLevelComment
-  console.log(`@${c.authorName} (${c.likeCount} likes): ${c.text}`)
+  console.log(`${c.authorName} (${c.likeCount} likes): ${c.text}`)
 }
 ```
 
