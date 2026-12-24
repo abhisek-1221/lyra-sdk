@@ -17,7 +17,7 @@ Transcripts, video categories, regions, languages, and the context layer (`inges
 ## Install
 
 ```bash
-go get github.com/abhisek-1221/lyra-sdk/packages/go-sdk@v0.3.0
+go get github.com/abhisek-1221/lyra-sdk/packages/go-sdk@v0.4.0
 ```
 
 ## Create a client
@@ -66,8 +66,8 @@ One client is safe to share across goroutines. Build it once and pass it into th
 | Videos | `Video`, `Videos`, `VideoTitle`, `VideoTitles` |
 | Channels | `Channel`, `ChannelVideos` |
 | Playlists | `PlaylistInfo`, `PlaylistVideoIDs`, `Playlist`, `PlaylistQuery` |
-| Comments | `Comments`, `CommentPages`, `TopComments`, `CommentReplies`, `CommentsWithReplies`, `SearchComments`, `ChannelComments`, `CommentQuery`, `CommentStats`, `FlattenComments` |
-| No network | `ExtractVideoID`, `ExtractChannelID`, `ExtractUsername`, `ExtractPlaylistID`, `FormatNumber`, `FormatDate`, `RelativeTime`, `ParseDuration`, `FormatDuration`, `FormatDurationClock` |
+| Comments | `Comments`, `CommentPages`, `TopComments`, `CommentReplies`, `CommentsWithReplies`, `SearchComments`, `ChannelComments`, `CommentQuery` |
+| No network | `SummarizeComments`, `FlattenComments`, `ExtractVideoID`, `ExtractChannelID`, `ExtractUsername`, `ExtractPlaylistID`, `FormatNumber`, `FormatDate`, `RelativeTime`, `ParseDuration`, `FormatDuration`, `FormatDurationClock` |
 
 The repository example at `packages/go-sdk-examples` calls these methods with a real API key. Use it as a working tour of the client.
 
@@ -110,6 +110,25 @@ playlist, err = client.Playlist(ctx, "https://www.youtube.com/playlist?list=PLrA
 ```
 
 A channel handle that is not a channel id may resolve through `channels.list` and, if that misses, through `search.list`. Search costs 100 quota units, so prefer a channel id or `@handle` that `forHandle` can resolve.
+
+## Typed options
+
+Sort fields, orders, and text formats have their own types. Use the constants, or a string literal. A `string` variable needs a conversion.
+
+| Type | Constants |
+| --- | --- |
+| `CommentOrder` | `OrderTime`, `OrderRelevance` |
+| `TextFormat` | `TextPlain`, `TextHTML` |
+| `SortField` | `SortByDuration`, `SortByViews`, `SortByLikes` |
+| `SortOrder` | `Asc`, `Desc` |
+
+```go
+order := r.URL.Query().Get("order")
+threads, err := client.Comments(ctx, videoID, lyra.CommentOptions{
+	Order:      lyra.CommentOrder(order),
+	MaxResults: 50,
+})
+```
 
 ## Formatted fields
 

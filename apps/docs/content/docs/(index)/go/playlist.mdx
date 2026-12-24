@@ -71,7 +71,7 @@ Each `PlaylistVideo` has `ID`, `Title`, `Description`, `ChannelTitle`, `Publishe
 result, err := client.PlaylistQuery(playlistURL).
 	FilterByDuration(300, 0).
 	FilterByViews(1000, 0).
-	SortBy("views", "desc").
+	SortBy(lyra.SortByViews, lyra.Desc).
 	Between(1, 10).
 	Execute(ctx)
 if err != nil {
@@ -96,7 +96,7 @@ A bound of `0` means that side is unset. Filters combine with AND.
 
 ### Sort and slice
 
-`SortBy(field, order)` accepts `"duration"`, `"views"`, or `"likes"`. Any other field sorts by views. `order` is `"asc"` or `"desc"`. Any value other than `"asc"` sorts descending. The sort is stable.
+`SortBy(field, order)` accepts `"duration"`, `"views"`, or `"likes"`, also available as `lyra.SortByDuration`, `lyra.SortByViews`, and `lyra.SortByLikes`. Any other field makes `Execute` return an error before it sends a request. `order` is `"asc"` or `"desc"`, or `lyra.Asc` and `lyra.Desc`. Any value other than `"asc"` sorts descending. The sort is stable.
 
 `Between(start, end)` keeps a 1-based inclusive range after filtering and sorting. `Between(1, 10)` is the first ten matches. A start below 1 is treated as 1. A range past the end is truncated. An inverted range returns no videos.
 

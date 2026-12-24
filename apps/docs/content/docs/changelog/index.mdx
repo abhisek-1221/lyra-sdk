@@ -6,8 +6,23 @@ icon: List
 
 <Updates>
 
-  <Update label="Unreleased">
-    ### Go SDK
+  <Update label="Go SDK v0.4.0">
+    ### Behavior Changes
+
+    * Sort fields, comment orders and text formats have their own types. String literals still compile, but a `string` variable needs a conversion, such as `lyra.CommentOrder(order)`
+    * An unknown `SortBy` field is now an error instead of sorting by views
+    * A 403 that is not about the quota or the API key, such as disabled comments, now matches `ErrForbidden` instead of `ErrQuota`
+    * An invalid API key now matches `ErrAuth` whatever the HTTP status, and error messages carry YouTube's own text instead of raw JSON
+    * The API key is sent in the `X-Goog-Api-Key` header instead of the URL, so it no longer appears in transport errors
+    * Retries wait a random time, or as long as `Retry-After` asks, up to 30 seconds
+
+    ### New Features
+
+    * Added constants for the typed options, such as `OrderRelevance`, `TextPlain`, `SortByViews` and `Desc`
+    * Added the package functions `SummarizeComments` and `FlattenComments`. The client methods `CommentStats` and `FlattenComments` are deprecated
+    * Added `ErrForbidden`, `KindForbidden` and `Error.Reason`
+
+    ### Comments
 
     * Added `CommentPages` to stream comment threads page by page
     * Added `PageToken` and `MaxRequests` to `CommentOptions` and `CommentQuery`, and `Complete` and `NextPageToken` to `CommentQueryResult`
