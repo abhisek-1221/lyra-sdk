@@ -635,6 +635,29 @@ describe("the query result", () => {
     expect(result.complete).toBe(false);
   });
 
+  it("stays incomplete when only an earlier page is missing replies", async () => {
+    const answers = {
+      first: { items: [thread("t1", { replyCount: 2 })], nextPageToken: "P2" },
+      "c-t1": { items: [comment("r1")], nextPageToken: "R2" },
+      "c-t1/R2": { items: [], nextPageToken: "R2" },
+      P2: { items: [thread("t2", { replyCount: 1 })], nextPageToken: "P3" },
+      "c-t2": { items: [comment("r2")] },
+      P3: { items: [thread("t3")] },
+    };
+
+    serve(answers);
+    const whole = await query().withAllReplies().execute();
+    expect(replyIds(whole.threads)).toEqual({ t1: ["r1"], t2: ["r2"], t3: [] });
+    expect(whole.complete).toBe(false);
+
+    // Resuming after t2 would never come back for the replies missing from t1.
+    serve(answers);
+    const limited = await query().withAllReplies().limit(2).execute();
+    expect(ids(limited.threads)).toEqual(["t1", "t2"]);
+    expect(limited.complete).toBe(false);
+    expect(limited).not.toHaveProperty("nextPageToken");
+  });
+
   it("is not complete when nothing was requested", async () => {
     serve(THREE_PAGES);
     const result = await query().pageToken("P2").maxRequests(0).execute();

@@ -260,8 +260,11 @@ export async function listThreads(
   let repliesLoaded = true;
 
   const loadReplies = async (from: number) => {
+    // What an earlier page is missing stays missing. Starting from 0 covers every thread.
+    const loadedBefore = from === 0 || repliesLoaded;
     repliesLoaded = false;
-    repliesLoaded = await loadMissingReplies(call, threads, from, textFormat);
+    const loaded = await loadMissingReplies(call, threads, from, textFormat);
+    repliesLoaded = loadedBefore && loaded;
   };
   const progress = (): PartialComments => {
     // Resuming never comes back for what is missing from the pages already read.
