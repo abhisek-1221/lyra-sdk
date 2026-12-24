@@ -278,6 +278,22 @@ describe("maxRequests", () => {
     expect(pages[1]!.nextPageToken).toBe("P3");
   });
 
+  it("falls back to 20 top comments when the limit is not a number", async () => {
+    const { requests, queries } = serve({
+      first: {
+        items: Array.from({ length: 20 }, (_, i) => thread(`t${i}`)),
+        nextPageToken: "P2",
+      },
+    });
+
+    // What `Number(req.query.limit)` gives for a malformed query.
+    const threads = await client().topComments(VIDEO, Number("abc"));
+
+    expect(threads).toHaveLength(20);
+    expect(queries[0]?.get("maxResults")).toBe("20");
+    expect(requests).toEqual(["first"]);
+  });
+
   it("applies to topComments", async () => {
     const { requests } = serve(THREE_PAGES);
 

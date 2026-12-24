@@ -49,6 +49,7 @@ interface YTCommentThreadResource {
 
 const PAGE_SIZE = 100;
 const DEFAULT_SEARCH_LIMIT = 100;
+const DEFAULT_TOP_LIMIT = 20;
 const REPLY_FETCH_CONCURRENCY = 5;
 
 function mapComment(c: YTCommentResource, textFormat: CommentTextFormat): Comment {
@@ -442,17 +443,19 @@ export async function getCommentsWithReplies(
 export async function getTopComments(
   http: HttpClient,
   videoUrlOrId: string,
-  limit = 20,
+  limit = DEFAULT_TOP_LIMIT,
   { signal, maxRequests }: TopCommentsOptions = {}
 ): Promise<CommentThread[]> {
+  // Left as NaN, it would list every comment of the video.
+  const count = Number.isNaN(limit) ? DEFAULT_TOP_LIMIT : limit;
   const threads = await getVideoComments(http, videoUrlOrId, {
     signal,
     maxRequests,
     order: "relevance",
-    maxResults: Math.min(limit, PAGE_SIZE),
+    maxResults: Math.min(count, PAGE_SIZE),
   });
 
-  return threads.slice(0, limit);
+  return threads.slice(0, count);
 }
 
 export async function searchComments(
