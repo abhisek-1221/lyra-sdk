@@ -2,13 +2,9 @@
 // lyra-sdk — Comments module end-to-end tests
 // ---------------------------------------------------------------------------
 //
-// Exercises `YTClient.comments` and `topComments` against the real
-// YouTube Data API. The fixture video (`dQw4w9WgXcQ`) is chosen because
+// Exercises `YTClient.comments`, `topComments` and `searchComments` against
+// the real YouTube Data API. The fixture video (`dQw4w9WgXcQ`) is chosen because
 // it has had comments enabled for over a decade.
-//
-// `searchComments` is intentionally not covered here: keyword search on
-// `commentThreads.list` carries a non-trivial quota cost relative to its
-// value and is exercised by the unit tests in `packages/core/tests/`.
 // ---------------------------------------------------------------------------
 
 import { expect } from "vitest";
@@ -40,5 +36,27 @@ describeE2E("YTClient.topComments (e2e)", () => {
 
     expect(threads.length).toBeGreaterThan(0);
     expect(threads.length).toBeLessThanOrEqual(limit);
+  });
+});
+
+describeE2E("YTClient.searchComments (e2e)", () => {
+  // YouTube answers 400 to `searchTerms` with `order=relevance`, which only the live API shows.
+  itE2E("returns up to `maxResults` matches by relevance, most liked first", async () => {
+    const client = getClient();
+    const maxResults = 5;
+    const threads = await client.searchComments(FIXTURE_VIDEO_ID, "love", {
+      order: "relevance",
+      maxResults,
+      maxRequests: 2,
+    });
+
+    expect(threads.length).toBeGreaterThan(0);
+    expect(threads.length).toBeLessThanOrEqual(maxResults);
+    for (const t of threads) {
+      expect(t.id.length).toBeGreaterThan(0);
+      expect(t.videoId).toBe(FIXTURE_VIDEO_ID);
+    }
+    const likes = threads.map((t) => t.topLevelComment.likeCount);
+    expect(likes).toEqual([...likes].sort((a, b) => b - a));
   });
 });

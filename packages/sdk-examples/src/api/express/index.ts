@@ -16,6 +16,9 @@ app.listen(PORT, () => {
   console.log("  GET  /api/playlist/:id/info    - Playlist metadata only");
   console.log("  GET  /api/playlist/:id/ids     - Video IDs only");
   console.log("  POST /api/playlist/:id/query   - Filter/sort/range query");
+  console.log("  GET  /api/comments/:videoId    - Comment threads (?maxResults=100&search=love)");
+  console.log("  GET  /api/comments/:videoId/top - Top comments (?limit=10)");
+  console.log("  GET  /api/comment-replies/:id  - All replies to a comment");
   console.log("  POST /api/url/parse            - Parse YouTube URL");
   console.log("  POST /api/url/extract           - Extract IDs from URL");
 });

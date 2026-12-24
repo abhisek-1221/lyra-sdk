@@ -6,6 +6,54 @@ icon: List
 
 <Updates>
 
+  <Update label="Unreleased">
+    ### Go SDK
+
+    * Added `CommentPages` to stream comment threads page by page
+    * Added `PageToken` and `MaxRequests` to `CommentOptions` and `CommentQuery`, and `Complete` and `NextPageToken` to `CommentQueryResult`
+    * Comment listings now return the threads fetched so far together with the error
+    * `CommentsWithReplies` and `WithAllReplies()` now load the replies of each thread page before requesting the next page
+    * An exhausted daily quota is never retried, whatever the status
+    * Added `WithRequestTimeout`. Each attempt now times out after 10 seconds by default and is retried
+    * Fixed searches ordered by relevance, which YouTube rejects. As in TypeScript, matches are fetched in time order and sorted by likes. Unlike in TypeScript, a search with `MaxResults: 0` still has no cap
+    * Empty pages no longer end a listing early, a thread that appears on two pages is returned once, a deleted comment no longer fails `CommentsWithReplies`, and error messages no longer contain HTML
+    * `UniqueAuthors` no longer counts comments without an author channel id
+  </Update>
+
+  <Update label="v3.2.0">
+    ### Behavior Changes
+
+    * A comment search without `maxResults` now returns up to 100 threads, as documented, instead of every match. Pass `maxResults: Infinity` for all of them. Listing comments without a search still has no default limit
+    * A 403 that is not about the quota or the API key, such as disabled comments, is now a `ForbiddenError` instead of a `QuotaError`
+    * `AuthError.statusCode` is now the real HTTP status, for example 400 for an invalid key, instead of always 401
+    * A 429 that outlasts its retries is now a `QuotaError` instead of a plain `YTError`
+
+    ### New Features
+
+    * Added `commentPages()` to stream comment threads page by page
+    * Added the `signal`, `pageToken` and `maxRequests` options to cancel, resume and cap comment calls, with matching `commentQuery()` methods. `topComments()` takes `signal` and `maxRequests` as its third argument
+    * A comment listing that fails partway now keeps what it fetched on the error's `partial`
+    * Added `complete` and `nextPageToken` to the `commentQuery()` result
+    * Added the `timeoutMs` client option. Requests now time out after 10 seconds and are retried, instead of hanging
+    * Added YouTube's machine-readable `reason` to errors
+    * The `searchComments` AI tool now takes `maxResults` (1–100, default 20)
+
+    ### Bug Fixes
+
+    * Fixed searches with `order: 'relevance'`, which YouTube rejects. Matches are now fetched in time order and sorted by likes, as an approximation
+    * `searchComments()` no longer ignores its options
+    * 403 rate limits are now retried, and `Retry-After` is honored
+    * Comments by deleted authors no longer crash a listing, and a deleted comment no longer fails `commentsWithReplies()`
+    * Empty pages no longer end a listing early, and a thread that appears on two pages is returned once
+    * Error messages no longer contain HTML or raw JSON
+
+    ### REST API
+
+    * `GET /api/comments/{videoId}` rejects a `maxResults` over 500, and `GET /api/comments/{videoId}/top` a `limit` over 100
+    * Comment endpoints answer 403 when YouTube refuses access, for example because comments are disabled
+    * The Express example stops fetching comments when the client disconnects
+  </Update>
+
   <Update label="v2.0.4">
     ### New Features
 

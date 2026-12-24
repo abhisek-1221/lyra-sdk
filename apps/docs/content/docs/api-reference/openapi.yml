@@ -317,7 +317,7 @@ paths:
     get:
       tags: [Comments]
       summary: Get video comments
-      description: Fetch all comment threads for a video. Auto-paginates.
+      description: Fetch comment threads for a video, up to `maxResults`. Auto-paginates.
       operationId: getComments
       parameters:
         - name: videoId
@@ -329,7 +329,9 @@ paths:
         - name: order
           in: query
           required: false
-          description: Sort order
+          description: >-
+            Sort order. YouTube cannot rank a search by relevance, so with `search`,
+            `relevance` sorts the matches fetched by likes instead.
           schema:
             type: string
             enum: [time, relevance]
@@ -337,9 +339,11 @@ paths:
         - name: maxResults
           in: query
           required: false
-          description: Max total results
+          description: Max total results (1-500, default 100). A higher value is a 400.
           schema:
             type: integer
+            minimum: 1
+            maximum: 500
             default: 100
         - name: search
           in: query
@@ -356,6 +360,10 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/CommentThread'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -375,9 +383,11 @@ paths:
         - name: limit
           in: query
           required: false
-          description: Max results to return
+          description: Max results to return (1-100, default 10). A higher value is a 400.
           schema:
             type: integer
+            minimum: 1
+            maximum: 100
             default: 10
       responses:
         '200':
@@ -388,6 +398,10 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/CommentThread'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -413,6 +427,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Comment'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
 
@@ -794,6 +810,13 @@ components:
   responses:
     BadRequest:
       description: Validation error or invalid URL
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    Forbidden:
+      description: YouTube refused access, for example because comments are disabled
       content:
         application/json:
           schema:

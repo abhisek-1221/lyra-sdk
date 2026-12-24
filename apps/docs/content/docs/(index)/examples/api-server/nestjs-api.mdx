@@ -106,7 +106,7 @@ import {
   HttpStatus,
 } from '@nestjs/common'
 import { Response } from 'express'
-import { AuthError, NotFoundError, QuotaError, YTError } from 'lyra-sdk'
+import { AuthError, ForbiddenError, NotFoundError, QuotaError, YTError } from 'lyra-sdk'
 import { TranscriptError } from 'lyra-sdk/transcript'
 import { ZodError } from 'zod'
 
@@ -131,6 +131,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     if (err instanceof AuthError) {
       res.status(HttpStatus.UNAUTHORIZED).json({ error: { code: 401, message: err.message } })
+      return
+    }
+    if (err instanceof ForbiddenError) {
+      res.status(HttpStatus.FORBIDDEN).json({ error: { code: 403, message: err.message } })
       return
     }
     if (err instanceof QuotaError) {
@@ -418,6 +422,11 @@ bootstrap()
 ```ts title="src/comment/comment.controller.ts"
 import { Controller, Get, Param, Query, Inject } from '@nestjs/common'
 import { YTClient } from 'lyra-sdk'
+import { z } from 'zod'
+
+// A ZodError becomes a 400 in AllExceptionsFilter.
+const maxResultsParam = z.coerce.number().int().min(1).max(500).default(100)
+const limitParam = z.coerce.number().int().min(1).max(100).default(10)
 
 @Controller('api')
 export class CommentController {
@@ -433,7 +442,7 @@ export class CommentController {
     return this.client.comments(videoId, {
       order: order as any,
       searchTerms: search,
-      maxResults: maxResults ? Number(maxResults) : 100,
+      maxResults: maxResultsParam.parse(maxResults),
     })
   }
 
@@ -442,7 +451,7 @@ export class CommentController {
     @Param('videoId') videoId: string,
     @Query('limit') limit?: string,
   ) {
-    return this.client.topComments(videoId, limit ? Number(limit) : 10)
+    return this.client.topComments(videoId, limitParam.parse(limit))
   }
 
   @Get('comment-replies/:id')

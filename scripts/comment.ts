@@ -12,6 +12,7 @@ if (!apiKey) {
 
 const client = yt(apiKey);
 const videoId = process.argv[2] ?? "dQw4w9WgXcQ";
+const query = process.argv[3] ?? "love";
 
 async function main() {
   console.log("=== Comments ===\n");
@@ -22,7 +23,7 @@ async function main() {
 
   for (const t of top) {
     const likes = t.topLevelComment.likeCount;
-    console.log(`  @${t.topLevelComment.authorName} (${likes} likes)`);
+    console.log(`  ${t.topLevelComment.authorName} (${likes} likes)`);
     console.log(`    "${t.topLevelComment.text}"`);
     if (t.totalReplyCount > 0) {
       console.log(`    └─ ${t.totalReplyCount} repl${t.totalReplyCount === 1 ? "y" : "ies"}`);
@@ -40,9 +41,26 @@ async function main() {
   console.log(`  Reply ratio:      ${stats.replyRatio}`);
   if (stats.mostLikedComment) {
     console.log(
-      `  Most liked:       @${stats.mostLikedComment.authorName} (${stats.mostLikedComment.likeCount} likes)`
+      `  Most liked:       ${stats.mostLikedComment.authorName} (${stats.mostLikedComment.likeCount} likes)`
     );
     console.log(`                    "${stats.mostLikedComment.text}"`);
+  }
+
+  console.log("\n--- Search (3 most liked recent matches) ---\n");
+  const found = await client.searchComments(videoId, query, { order: "relevance", maxResults: 3 });
+
+  console.log(`  Query: "${query}"`);
+  for (const t of found) {
+    const { authorName, likeCount, text } = t.topLevelComment;
+    console.log(`  ${authorName} (${likeCount} likes): "${text}"`);
+  }
+
+  console.log("\n--- Stream pages (stops after 2) ---\n");
+  let pages = 0;
+  for await (const page of client.commentPages(videoId)) {
+    pages++;
+    console.log(`  Page ${pages}: ${page.threads.length} threads`);
+    if (pages === 2) break;
   }
 
   console.log("\n--- Comment Query Builder (top 3) ---\n");

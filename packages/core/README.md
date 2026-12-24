@@ -120,8 +120,8 @@ console.log(`Succeeded: ${result.succeeded}, Failed: ${result.failed}`)
 ## Comments & Comment Threads
 
 ```typescript
-// Fetch all comment threads
-const threads = await client.comments(videoUrl)
+// Fetch comment threads (all of them without maxResults)
+const threads = await client.comments(videoUrl, { maxResults: 100 })
 
 // Top comments by relevance
 const top5 = await client.topComments(videoUrl, 5)
@@ -129,7 +129,7 @@ const top5 = await client.topComments(videoUrl, 5)
 // All replies to a specific comment
 const replies = await client.commentReplies(commentId)
 
-// Search comments by keyword
+// Search comments by keyword (up to 100 matches by default)
 const results = await client.searchComments(videoUrl, 'great song')
 
 // Compute aggregate stats
@@ -169,13 +169,14 @@ formatDurationClock(214)    // '3:34'
 ## Error Handling
 
 ```typescript
-import { NotFoundError, QuotaError } from 'lyra-sdk'
+import { ForbiddenError, NotFoundError, QuotaError } from 'lyra-sdk'
 
 try {
   const video = await client.video('invalid-id')
 } catch (err) {
   if (err instanceof NotFoundError) console.log('Video not found')
-  if (err instanceof QuotaError) console.log('API quota exceeded')
+  if (err instanceof ForbiddenError) console.log('YouTube refused access') // e.g. comments disabled
+  if (err instanceof QuotaError) console.log('API quota or rate limit exceeded')
 }
 ```
 

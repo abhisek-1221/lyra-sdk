@@ -2,10 +2,8 @@ package lyra
 
 import (
 	"context"
+	"iter"
 	"math"
-	"strconv"
-
-	"golang.org/x/sync/errgroup"
 
 	"github.com/abhisek-1221/lyra-sdk/packages/go-sdk/internal/youtube"
 )
@@ -34,54 +32,63 @@ const (
 	TextHTML  TextFormat = "html"
 )
 
-// Comments lists comment threads for a video. Pages stay sequential.
+// Comments lists comment threads for a video. Pages stay sequential. When a page
+// fails, the threads fetched before it are returned with the error.
 func (c *Client) Comments(ctx context.Context, videoURLOrID string, opts CommentOptions) ([]CommentThread, error) {
-	return c.commentThreads(ctx, resolveVideoID(videoURLOrID), "", opts)
+	return c.listThreads("videoId", resolveVideoID(videoURLOrID), opts).collect(ctx, false)
 }
 
-// CommentReplies lists every reply to a comment. Pages stay sequential.
+// CommentPages streams the comment threads of a video one page at a time, so the
+// first threads are available after one request. Breaking out of the loop sends
+// no further requests, and ranging again starts over.
+//
+// A failure is yielded once, as the last pair. Its page has no threads, and its
+// NextPageToken is the page that failed. When MaxRequests runs out on empty pages,
+// the last page has no threads either, and its NextPageToken is where to resume.
+//
+// YouTube cannot search by relevance, and ranking needs every match, so with
+// SearchTerms and OrderRelevance the pages arrive in time order.
+func (c *Client) CommentPages(ctx context.Context, videoURLOrID string, opts CommentOptions) iter.Seq2[CommentPage, error] {
+	// Without a ranking to make, such a search is a plain one in time order.
+	if isRankedSearch(opts) {
+		opts.Order = OrderTime
+	}
+	return func(yield func(CommentPage, error) bool) {
+		l := c.listThreads("videoId", resolveVideoID(videoURLOrID), opts)
+		for {
+			from := l.resumeToken()
+			threads, err := l.fetch(ctx)
+			page := CommentPage{Threads: threads, NextPageToken: l.resumeToken()}
+			if err != nil {
+				yield(page, err)
+				return
+			}
+			// Without threads the listing is over, unless the budget ran out on empty
+			// pages. Resuming from an older token would pay for those again.
+			if len(threads) == 0 && (page.NextPageToken == "" || page.NextPageToken == from) {
+				return
+			}
+			if !yield(page, nil) || len(threads) == 0 {
+				return
+			}
+		}
+	}
+}
+
+// CommentReplies lists every reply to a comment. Pages stay sequential. When a page
+// fails, the replies fetched before it are returned with the error.
 func (c *Client) CommentReplies(ctx context.Context, parentID string, textFormat TextFormat) ([]Comment, error) {
-	format := normalizeTextFormat(textFormat)
-	var comments []Comment
-	pageToken := ""
-	for {
-		params := map[string]string{
-			"part":       "snippet",
-			"parentId":   parentID,
-			"maxResults": strconv.Itoa(commentPageSize),
-			"textFormat": string(format),
-		}
-		if pageToken != "" {
-			params["pageToken"] = pageToken
-		}
-		page, err := getJSON[youtube.CommentList](ctx, c.http, "comments", params)
-		if err != nil {
-			return nil, err
-		}
-		if len(page.Items) == 0 {
-			break
-		}
-		for _, item := range page.Items {
-			comments = append(comments, mapComment(item, format))
-		}
-		if page.NextPageToken == "" {
-			break
-		}
-		pageToken = page.NextPageToken
-	}
-	if comments == nil {
-		comments = []Comment{}
-	}
-	return comments, nil
+	comments, _, err := c.listReplies(ctx, parentID, normalizeTextFormat(textFormat), nil)
+	return comments, err
 }
 
-// CommentsWithReplies lists threads and fills replies that the thread page omitted.
+// CommentsWithReplies lists threads and fills replies that the thread page omitted,
+// one thread page after the other. A search by relevance fills them last, only for
+// the threads it returns.
+// A thread whose comment no longer exists keeps the replies it came with. Any other
+// failure stops the reply loading and is returned with the threads as loaded so far.
 func (c *Client) CommentsWithReplies(ctx context.Context, videoURLOrID string, opts CommentOptions) ([]CommentThread, error) {
-	threads, err := c.Comments(ctx, videoURLOrID, opts)
-	if err != nil {
-		return nil, err
-	}
-	return c.hydrateMissingReplies(ctx, threads, normalizeTextFormat(opts.TextFormat))
+	return c.listThreads("videoId", resolveVideoID(videoURLOrID), opts).collect(ctx, true)
 }
 
 // TopComments returns the most relevant threads. limit defaults to 20 and is capped at 100.
@@ -92,20 +99,15 @@ func (c *Client) TopComments(ctx context.Context, videoURLOrID string, limit int
 	if limit > commentPageSize {
 		limit = commentPageSize
 	}
-	threads, err := c.Comments(ctx, videoURLOrID, CommentOptions{
+	return c.Comments(ctx, videoURLOrID, CommentOptions{
 		Order:      OrderRelevance,
 		MaxResults: limit,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if len(threads) > limit {
-		threads = threads[:limit]
-	}
-	return threads, nil
 }
 
-// SearchComments lists threads matching query.
+// SearchComments lists threads matching query. With OrderRelevance the matches are
+// ranked by likes, because YouTube cannot search by relevance. MaxResults of 0 fetches
+// every match. Failures behave as in Comments.
 func (c *Client) SearchComments(ctx context.Context, videoURLOrID, query string, opts CommentOptions) ([]CommentThread, error) {
 	opts.SearchTerms = query
 	if opts.TextFormat == "" {
@@ -114,9 +116,10 @@ func (c *Client) SearchComments(ctx context.Context, videoURLOrID, query string,
 	return c.Comments(ctx, videoURLOrID, opts)
 }
 
-// ChannelComments lists comment threads related to a channel.
+// ChannelComments lists comment threads related to a channel. Failures behave as in
+// Comments.
 func (c *Client) ChannelComments(ctx context.Context, channelID string, opts CommentOptions) ([]CommentThread, error) {
-	return c.commentThreads(ctx, "", channelID, opts)
+	return c.listThreads("allThreadsRelatedToChannelId", channelID, opts).collect(ctx, false)
 }
 
 // CommentStats summarizes threads.
@@ -142,102 +145,6 @@ func FlattenComments(threads []CommentThread) []Comment {
 		flat = append(flat, thread.Replies...)
 	}
 	return flat
-}
-
-func (c *Client) commentThreads(ctx context.Context, videoID, channelID string, opts CommentOptions) ([]CommentThread, error) {
-	if opts.MaxResults < 0 {
-		return []CommentThread{}, nil
-	}
-	format := normalizeTextFormat(opts.TextFormat)
-	maxItems := opts.MaxResults
-	threads := make([]CommentThread, 0)
-	pageToken := ""
-	for {
-		remaining := commentPageSize
-		if maxItems > 0 {
-			remaining = maxItems - len(threads)
-			if remaining <= 0 {
-				break
-			}
-			if remaining > commentPageSize {
-				remaining = commentPageSize
-			}
-		}
-		params := map[string]string{
-			"part":       "snippet,replies",
-			"maxResults": strconv.Itoa(remaining),
-			"textFormat": string(format),
-		}
-		if videoID != "" {
-			params["videoId"] = videoID
-		}
-		if channelID != "" {
-			params["allThreadsRelatedToChannelId"] = channelID
-		}
-		if opts.Order != "" {
-			params["order"] = string(opts.Order)
-		}
-		if opts.SearchTerms != "" {
-			params["searchTerms"] = opts.SearchTerms
-		}
-		if pageToken != "" {
-			params["pageToken"] = pageToken
-		}
-		page, err := getJSON[youtube.CommentThreadList](ctx, c.http, "commentThreads", params)
-		if err != nil {
-			return nil, err
-		}
-		if len(page.Items) == 0 {
-			break
-		}
-		for _, item := range page.Items {
-			threads = append(threads, mapThread(item, format))
-			if maxItems > 0 && len(threads) >= maxItems {
-				break
-			}
-		}
-		if maxItems > 0 && len(threads) >= maxItems {
-			break
-		}
-		if page.NextPageToken == "" {
-			break
-		}
-		pageToken = page.NextPageToken
-	}
-	return threads, nil
-}
-
-func (c *Client) hydrateMissingReplies(ctx context.Context, threads []CommentThread, textFormat TextFormat) ([]CommentThread, error) {
-	type job struct {
-		index int
-		id    string
-	}
-	var jobs []job
-	for i, thread := range threads {
-		if thread.TotalReplyCount > 0 && len(thread.Replies) < thread.TotalReplyCount {
-			jobs = append(jobs, job{index: i, id: thread.TopLevelComment.ID})
-		}
-	}
-	if len(jobs) == 0 {
-		return threads, nil
-	}
-	updated := append([]CommentThread(nil), threads...)
-	group, ctx := errgroup.WithContext(ctx)
-	group.SetLimit(replyFetchConcurrency)
-	for _, item := range jobs {
-		group.Go(func() error {
-			replies, err := c.CommentReplies(ctx, item.id, textFormat)
-			if err != nil {
-				return err
-			}
-			updated[item.index].Replies = replies
-			return nil
-		})
-	}
-	if err := group.Wait(); err != nil {
-		return nil, err
-	}
-	return updated, nil
 }
 
 func mapComment(item youtube.Comment, textFormat TextFormat) Comment {
@@ -281,7 +188,8 @@ func mapThread(item youtube.CommentThread, textFormat TextFormat) CommentThread 
 // SummarizeComments computes statistics over threads for videoID.
 // TotalComments counts threads. TotalReplies counts loaded replies plus any replies
 // a thread reports but did not load. UniqueAuthors, AvgLikes and MostLikedComment
-// cover the loaded top-level comments and replies. AvgLikes and ReplyRatio are
+// cover the loaded top-level comments and replies, and UniqueAuthors leaves out
+// comments without an author channel id. AvgLikes and ReplyRatio are
 // rounded to two decimal places, and on a MostLikedComment tie the comment that comes first in FlattenComments order wins.
 func SummarizeComments(videoID string, threads []CommentThread) CommentStats {
 	var all []Comment
@@ -300,7 +208,9 @@ func SummarizeComments(videoID string, threads []CommentThread) CommentStats {
 	var most *Comment
 	for i := range all {
 		comment := all[i]
-		authors[comment.AuthorChannelID] = struct{}{}
+		if comment.AuthorChannelID != "" {
+			authors[comment.AuthorChannelID] = struct{}{}
+		}
 		totalLikes += comment.LikeCount
 		if most == nil || comment.LikeCount > most.LikeCount {
 			copied := comment

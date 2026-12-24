@@ -360,3 +360,42 @@ func TestKindValuesAndNames(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorMessagesContainNoHTML(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   any
+		want   string
+	}{
+		{
+			"YouTube message", http.StatusForbidden,
+			googleError(403, "", "commentsDisabled", `The video identified by the <code><a href="/youtube/v3/docs/commentThreads/list#videoId">videoId</a></code> parameter has disabled comments.`),
+			"The video identified by the videoId parameter has disabled comments.",
+		},
+		{
+			"comparison signs are kept", http.StatusBadRequest,
+			googleError(400, "", "invalidValue", "maxResults must be > 0 and < 101"),
+			"YouTube API error (400): maxResults must be > 0 and < 101",
+		},
+		{
+			"HTML error page", http.StatusBadGateway,
+			"<!DOCTYPE html><html><head><title>Error 502</title><style>*{margin:0}</style></head><body><h1>Bad Gateway</h1><p>Try again.</p></body></html>",
+			"YouTube API error (502): Error 502 Bad Gateway Try again.",
+		},
+		{
+			"nothing but tags", http.StatusForbidden,
+			googleError(403, "", "forbidden", "<br>"),
+			"YouTube API request forbidden.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := testClient(t, serveError(t, tt.status, tt.body).URL)
+			_, err := client.Comments(context.Background(), "vid", CommentOptions{})
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("Error() = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}

@@ -11,7 +11,7 @@ npm run dev:express
 
 Runs on `http://localhost:3000` (override with `PORT` env var).
 
-Requires `YOUTUBE_API_KEY` in your `.env` file.
+Requires `YOUTUBE_API_KEY` in your `.env` file. Set `YOUTUBE_BASE_URL` to call another server instead of the YouTube Data API, such as a fake one for testing.
 
 ---
 
@@ -652,6 +652,18 @@ Videos 5-15 minutes only:
 
 ---
 
+### Comments
+
+| Endpoint                          | Query                                                                       |
+| --------------------------------- | --------------------------------------------------------------------------- |
+| GET `/api/comments/:videoId`      | `maxResults` (1–500, default 100), `order` (`time` or `relevance`), `search` |
+| GET `/api/comments/:videoId/top`  | `limit` (1–100, default 10)                                                 |
+| GET `/api/comment-replies/:id`    | —                                                                           |
+
+A higher `maxResults` or `limit` is a 400. When the client disconnects, the server stops fetching from YouTube. A video with comments disabled is a 403.
+
+---
+
 ### URL Utilities
 
 #### POST `/api/url/parse`
@@ -734,6 +746,7 @@ All errors follow the same format:
 | ----------- | ------------------------------------- |
 | `400`       | Validation error (Zod) or invalid URL |
 | `401`       | Invalid YouTube API key               |
+| `403`       | YouTube refused access, for example because comments are disabled |
 | `404`       | Video/channel/playlist not found      |
 | `429`       | YouTube API quota exceeded            |
 | `502`       | YouTube API error                     |

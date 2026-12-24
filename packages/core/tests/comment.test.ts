@@ -162,7 +162,8 @@ describe("getVideoComments", () => {
     expect(threads).toHaveLength(2);
     expect(http.get).toHaveBeenCalledWith(
       "commentThreads",
-      expect.objectContaining({ videoId: "dQw4w9WgXcQ" })
+      expect.objectContaining({ videoId: "dQw4w9WgXcQ" }),
+      undefined
     );
   });
 
@@ -245,14 +246,15 @@ describe("getVideoComments", () => {
 
   it("passes order and searchTerms options", async () => {
     const http = createMockHttp({ commentThreads: SINGLE_PAGE });
-    await getVideoComments(http, "dQw4w9WgXcQ", { order: "relevance", searchTerms: "love" });
+    await getVideoComments(http, "dQw4w9WgXcQ", { order: "time", searchTerms: "love" });
 
     expect(http.get).toHaveBeenCalledWith(
       "commentThreads",
       expect.objectContaining({
-        order: "relevance",
+        order: "time",
         searchTerms: "love",
-      })
+      }),
+      undefined
     );
   });
 });
@@ -276,7 +278,8 @@ describe("getCommentReplies", () => {
       expect.objectContaining({
         parentId: "comment1",
         textFormat: "html",
-      })
+      }),
+      undefined
     );
   });
 });
@@ -387,7 +390,8 @@ describe("getTopComments", () => {
       "commentThreads",
       expect.objectContaining({
         order: "relevance",
-      })
+      }),
+      undefined
     );
   });
 });
@@ -402,7 +406,8 @@ describe("searchComments", () => {
       "commentThreads",
       expect.objectContaining({
         searchTerms: "love",
-      })
+      }),
+      undefined
     );
   });
 });
@@ -417,7 +422,8 @@ describe("getChannelComments", () => {
       "commentThreads",
       expect.objectContaining({
         allThreadsRelatedToChannelId: "UCxxx",
-      })
+      }),
+      undefined
     );
   });
 });
@@ -598,7 +604,8 @@ describe("CommentQueryBuilder", () => {
       "commentThreads",
       expect.objectContaining({
         searchTerms: "love this",
-      })
+      }),
+      undefined
     );
   });
 

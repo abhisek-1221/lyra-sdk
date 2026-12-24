@@ -44,7 +44,7 @@ export function getTopCommentsTool(
 
 export function searchCommentsTool(
   config: AIToolsConfig
-): ToolDefinition<{ videoId: string; query: string }> {
+): ToolDefinition<{ videoId: string; query: string; maxResults?: number | undefined }> {
   const client = yt(config.apiKey);
 
   return {
@@ -52,9 +52,10 @@ export function searchCommentsTool(
     parameters: z.object({
       videoId: videoIdParam,
       query: queryParam,
+      maxResults: maxResultsParam,
     }),
-    async execute({ videoId, query }) {
-      return await client.searchComments(videoId, query);
+    async execute({ videoId, query, maxResults }) {
+      return await client.searchComments(videoId, query, { maxResults });
     },
   };
 }

@@ -314,6 +314,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       '/comments/:videoId',
       indent(`const { videoId } = req.params
 const maxResults = req.query.maxResults ? Number(req.query.maxResults) : 100
+// Also rejects NaN, which the SDK would take as no limit.
+if (!(maxResults >= 1 && maxResults <= 500)) {
+  return res.status(400).json({ error: { code: 400, message: 'maxResults must be from 1 to 500' } })
+}
 const threads = await client!.comments(videoId, {
   order: req.query.order as any,
   searchTerms: req.query.search as string,
@@ -326,6 +330,10 @@ res.json(threads)`),
       '/comments/:videoId',
       indent(`const videoId = c.req.param('videoId')
 const maxResults = c.req.query('maxResults') ? Number(c.req.query('maxResults')) : 100
+// Also rejects NaN, which the SDK would take as no limit.
+if (!(maxResults >= 1 && maxResults <= 500)) {
+  return c.json({ error: { code: 400, message: 'maxResults must be from 1 to 500' } }, 400)
+}
 const threads = await client!.comments(videoId, {
   order: c.req.query('order') as any,
   searchTerms: c.req.query('search'),
@@ -339,6 +347,10 @@ return c.json(threads)`),
       indent(`const videoId = params.id
 const { searchParams } = new URL(req.url)
 const maxResults = searchParams.get('maxResults') ? Number(searchParams.get('maxResults')) : 100
+// Also rejects NaN, which the SDK would take as no limit.
+if (!(maxResults >= 1 && maxResults <= 500)) {
+  return NextResponse.json({ error: { code: 400, message: 'maxResults must be from 1 to 500' } }, { status: 400 })
+}
 const threads = await client!.comments(videoId, {
   order: searchParams.get('order') as any,
   searchTerms: searchParams.get('search') || undefined,
@@ -353,6 +365,10 @@ return NextResponse.json(threads)`),
       '/comments/:videoId/top',
       indent(`const { videoId } = req.params
 const limit = req.query.limit ? Number(req.query.limit) : 10
+// Also rejects NaN.
+if (!(limit >= 1 && limit <= 100)) {
+  return res.status(400).json({ error: { code: 400, message: 'limit must be from 1 to 100' } })
+}
 const threads = await client!.topComments(videoId, limit)
 res.json(threads)`),
     ),
@@ -361,6 +377,10 @@ res.json(threads)`),
       '/comments/:videoId/top',
       indent(`const videoId = c.req.param('videoId')
 const limit = c.req.query('limit') ? Number(c.req.query('limit')) : 10
+// Also rejects NaN.
+if (!(limit >= 1 && limit <= 100)) {
+  return c.json({ error: { code: 400, message: 'limit must be from 1 to 100' } }, 400)
+}
 const threads = await client!.topComments(videoId, limit)
 return c.json(threads)`),
     ),
@@ -370,6 +390,10 @@ return c.json(threads)`),
       indent(`const videoId = params.id
 const { searchParams } = new URL(req.url)
 const limit = searchParams.get('limit') ? Number(searchParams.get('limit')) : 10
+// Also rejects NaN.
+if (!(limit >= 1 && limit <= 100)) {
+  return NextResponse.json({ error: { code: 400, message: 'limit must be from 1 to 100' } }, { status: 400 })
+}
 const threads = await client!.topComments(videoId, limit)
 return NextResponse.json(threads)`),
     ),
